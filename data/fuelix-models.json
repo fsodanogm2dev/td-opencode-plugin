@@ -1200,8 +1200,8 @@
       "kind": "chat",
       "name": "DeepSeek V4.1 Flash",
       "limit": {
-        "context": 128000,
-        "output": 16384
+        "context": 1000000,
+        "output": 384000
       },
       "input": [
         "text"
@@ -1224,8 +1224,7 @@
         "metadata": "mixed"
       },
       "notes": [
-        "Inventory deployment: azure/DeepSeek-V4.1-Flash.",
-        "Inventory limit 1000000/384000 (context/output) differs from the configured 128000/16384; configured value kept."
+        "Inventory deployment: azure/DeepSeek-V4.1-Flash."
       ]
     },
     "gemini-2.5-flash": {
