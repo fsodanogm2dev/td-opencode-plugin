@@ -1,6 +1,6 @@
 {
   "name": "td-opencode-plugin",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "private": true,
   "description": "OpenCode V2 plugin for TELUS Digital: FueliX model catalog, secure key handling, and accurate usage.",
   "type": "module",
@@ -17,14 +17,12 @@
     "extension/icon.svg",
     "extension/panel/index.html",
     "extension/panel/main.js",
-    "extension/panel/status.html",
-    "extension/panel/status.js",
     "extension/service/main.js",
     "extension/plugin/index.js"
   ],
   "scripts": {
-    "test": "bun test test/unit",
-    "test:integration": "bun test test/integration --timeout 180000",
+    "test": "bun test ./test/unit/",
+    "test:integration": "bun test ./test/integration/ --timeout 180000",
     "typecheck": "tsc --noEmit",
     "build:all": "bun run extension:build && bun run plugin:build",
     "plugin:build": "bun scripts/build-extension-plugin.ts",
@@ -48,22 +46,9 @@
       "panel": {
         "entry": "extension/panel/index.html"
       },
-      "statusSection": {
-        "entry": "extension/panel/status.html",
-        "title": "TD-Plugin guards",
-        "height": 48,
-        "requiresProject": false
-      },
-      "capabilities": [
-        "model",
-        "sessions"
-      ],
       "service": {
         "entry": "extension/service/main.js",
-        "runtime": "host",
-        "provides": [
-          "opencode"
-        ]
+        "runtime": "host"
       },
       "filesystem": [
         "~/.td-opencode-plugin/status/*.json"

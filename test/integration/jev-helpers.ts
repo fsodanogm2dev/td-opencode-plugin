@@ -226,6 +226,8 @@ export interface JevStackInput {
   config?: Record<string, unknown>
   /** Extra plugin entries, for example a probe plugin. */
   extraPlugins?: { package: string; options?: Record<string, unknown> }[]
+  /** Plugin entries that load BEFORE this plugin. The registration order is the order of the `plugins` array. */
+  leadingPlugins?: { package: string; options?: Record<string, unknown> }[]
   env?: Record<string, string>
   jevMock?: MockJevInput
   /** Omit the TypeSafe key from the server environment. */
@@ -285,6 +287,7 @@ export async function startJevStack(input: JevStackInput = {}): Promise<JevStack
         ...(input.permission === undefined ? {} : { permissions: permissionRules(input.permission) }),
         ...input.config,
         plugins: [
+          ...(input.leadingPlugins ?? []),
           pluginEntry({ fuelix: { baseURL: gateway.mock.url, keychainService: false, refreshMinutes: 0 }, ...(jevOptions ? { jev: jevOptions } : {}) }),
           ...(input.extraPlugins ?? []),
         ],

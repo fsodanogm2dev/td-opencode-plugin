@@ -1,4 +1,4 @@
-/** Loopback HTTP transport for the guard app. Every request needs the bearer token. */
+/** Loopback HTTP transport for the service app. Every request needs the bearer token. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { ApiError } from "./contract.ts"
 import { MAX_BODY_BYTES, type App } from "./app.ts"

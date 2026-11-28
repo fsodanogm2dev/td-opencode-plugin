@@ -147,6 +147,42 @@ describe("FueliX plugin in an isolated OpenCode server", () => {
     expect(plain!.variants.length).toBe(0)
   })
 
+  test("fuelix/kimi-k3.1 registers literal limits, capabilities, and low/high/max variants", () => {
+    // Expected values are literal, not read from the catalog, so a wrong catalog fails here.
+    const found = models.filter((m) => m.id === "kimi-k3.1") as Array<
+      ApiModel & { capabilities?: { tools: boolean; input: string[]; output: string[] } }
+    >
+    expect(found.map((m) => m.providerID)).toEqual(["fuelix"])
+    const kimi = found[0]!
+    expect(kimi.limit.context).toBe(1_048_576)
+    expect(kimi.limit.output).toBe(131_072)
+    expect([...(kimi.capabilities?.input ?? [])].sort()).toEqual(["image", "text"])
+    expect(kimi.capabilities?.output).toEqual(["text"])
+    expect(kimi.capabilities?.tools).toBe(true)
+    expect(kimi.variants).toEqual([
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "high", settings: { reasoningEffort: "high" } },
+      { id: "max", settings: { reasoningEffort: "max" } },
+    ])
+  })
+
+  test("fuelix/grok-4.7 registers literal limits, capabilities, and no reasoning-effort variants", () => {
+    // Expected values are literal, not read from the catalog, so a wrong catalog fails here.
+    // The output limit is a temporary safety cap: the maximum output of the model is unknown.
+    const found = models.filter((m) => m.id === "grok-4.7") as Array<
+      ApiModel & { capabilities?: { tools: boolean; input: string[]; output: string[] } }
+    >
+    expect(found.map((m) => m.providerID)).toEqual(["fuelix"])
+    const grok = found[0]!
+    expect(grok.limit.context).toBe(500_000)
+    expect(grok.limit.output).toBe(32_000)
+    expect([...(grok.capabilities?.input ?? [])].sort()).toEqual(["image", "text"])
+    expect(grok.capabilities?.output).toEqual(["text"])
+    expect(grok.capabilities?.tools).toBe(true)
+    // The Vertex Chat Completions route does not support `reasoning_effort`, so no selectable variants.
+    expect(grok.variants).toEqual([])
+  })
+
   test("discovery used the bearer key", () => {
     const discovery = mock.requests.filter((r) => r.method === "GET" && r.path === "/v1/models")
     expect(discovery.length).toBeGreaterThanOrEqual(1)

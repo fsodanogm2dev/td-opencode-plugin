@@ -1,8 +1,8 @@
 # Plugin status view
 
-The TD-Plugin extension's status view shows what the FueliX plugin configured and the result of its latest automatic
-model-discovery check. This view does not change configuration or run checks. The extension's guard controls are
-described in [`guards.md`](guards.md).
+The TD-Plugin extension's status view shows what the FueliX plugin configured and the result of its latest
+model-discovery check. The view can request a new check without changing configuration. Execution guards are in a
+separate extension, described in [`guards.md`](guards.md).
 
 ## What it shows
 
@@ -32,9 +32,10 @@ In **Settings → Extensions**, add:
 https://github.com/fsodanogm2dev/td-opencode-plugin#v0.8.2
 ```
 
-Review and approve report access, Small Model and session access, the local guard service, and **Add a plugin to OpenCode**.
-OpenChamber loads the bundled plugin and **TD-Plugin extension** from one package. Updating the extension updates both
-components. The plugin uses its default options.
+The pinned v0.8.2 release includes guards and requests report, Small Model, session, local-service, and bundled-plugin
+access. OpenChamber loads the plugin and **TD-Plugin extension** from one package. The current source separates guards
+into another extension; its TD-Plugin package requests report access, a local service for model-check requests, and
+**Add a plugin to OpenCode**. The plugin uses its default options.
 
 Remove an existing manual `td-opencode-plugin` entry from your OpenCode configuration before using the combined install.
 If the status-only folder extension is installed, remove it first. Neither step removes your FueliX credential.
@@ -57,7 +58,7 @@ To rebuild the extension during development:
 ```bash
 cd extension
 bun install
-bun run build:all
+bun run build
 bun run check
 ```
 
@@ -75,8 +76,8 @@ The plugin writes a JSON snapshot under `~/.td-opencode-plugin/status/`. Each pr
 named with the SHA-256 hash of the directory. A location without a project uses `global.json`.
 
 The status view requests file access only to `~/.td-opencode-plugin/status/*.json`. The SDK file permission allows reading
-and writing those files; this view only reads them. Guard management also requires session information, Small Model
-access, and an authenticated local service with full user privileges. See [`guards.md`](guards.md).
+and writing those files; this view only reads them. Its authenticated local service runs with full user privileges and
+writes model-check requests. The separate guard extension requests its own permissions; see [`guards.md`](guards.md).
 The combined package also requests permission to load the bundled OpenCode plugin. The extension-only folder leaves
 plugin installation under your control.
 
@@ -85,7 +86,7 @@ use fixed descriptions. Reports identify the directory and the time they were wr
 
 Reporting is enabled by default. With a standalone plugin, set `options.fuelix.statusReport` to `false` to stop writing reports. This does not
 remove reports that already exist. Removing the extension does not remove the plugin's reports.
-Guard runtime snapshots are separate; this option does not disable them.
+The separate guard extension writes its own runtime snapshots; this option does not disable them.
 
 ## Interpreting the result
 

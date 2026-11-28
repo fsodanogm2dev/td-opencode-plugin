@@ -44,8 +44,10 @@ The permission hook only changes `allow` to `ask`. It never grants a permission 
 denial. Destructive-command patterns request approval without an API call. Conservative read-only patterns skip
 Jev. Other commands are evaluated with a typed probability of destructive behavior.
 
-Execution guards run before Jev. A command denied by an active guard is rejected without a Jev shell-safety API call.
-An unrelated allowed command still receives the normal Jev safety check. See [`guards.md`](guards.md).
+The separate guard extension checks full shell commands against command rules before permission hooks run. Shell
+permission rules with resource patterns are checked later. When Jev runs first, it can send those commands to TypeSafe
+before the guard denies them. A command rule can also match a parsed resource that the early check missed. See
+[`guards.md`](guards.md).
 
 When the probability exceeds `riskThreshold`, OpenCode asks for approval. With `failClosed: true`, API timeouts,
 HTTP errors, and invalid decisions also request approval. Setting `failClosed: false` keeps the existing permission

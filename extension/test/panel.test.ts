@@ -87,6 +87,19 @@ describe("panel with a mock host", () => {
     expect(text(root)).toMatch(/OpenChamber did not connect|Open this panel in OpenChamber/)
   })
 
+  test("shows only the setup report: no tabs, no guard controls, no guard service calls", async () => {
+    const { root, mock } = await start()
+    await serve(mock, PROJECT, json(scenarios.added))
+    mock.ready(PROJECT)
+    await tick()
+    expect(root.querySelector(".hdr-title")?.textContent).toBe("TD-Plugin extension")
+    expect(root.querySelector("[role=tab], [role=tabpanel], #tab-guards, .gd")).toBeNull()
+    expect(text(root)).not.toMatch(/Guards|Generate preview|Saved guards/)
+    expect(mock.serviceCalls).toEqual([])
+    expect(mock.generateCalls).toHaveLength(0)
+    expect(text(root)).toContain("2 models added, 1 removed")
+  })
+
   test("no report for this location", async () => {
     const { root, mock } = await start()
     mock.ready(PROJECT)

@@ -19,8 +19,8 @@ The plugin provides:
 5. **Optional Jev decisions**: Jev 1.14.0 adds shell permission checks and failure-output compression. Skill and
    reasoning observations are shadow-only. Jev is disabled by default and sends selected redacted data to TypeSafe,
    outside FueliX. Read [`docs/jev.md`](docs/jev.md) before enabling it.
-6. **Execution guards**: reject matching permission-checked actions before execution. The TD-Plugin extension
-   manages saved definitions and temporary activations. See [`docs/guards.md`](docs/guards.md) for scope and limits.
+
+Execution guards are a separate OpenChamber extension. See [`docs/guards.md`](docs/guards.md) for its scope and limits.
 
 A visual overview with diagrams is in [`docs/index.html`](docs/index.html). Open it in a browser from a clone.
 Release notes are in [`CHANGELOG.md`](CHANGELOG.md). The work plan, its decisions, and its evidence are in
@@ -40,10 +40,10 @@ The repository `fsodanogm2dev/td-opencode-plugin` is public. Installing it over 
 Paste this prompt into an OpenChamber chat to let the agent request your FueliX and TypeSafe Jev keys on private cards, store them in your macOS login Keychain, and configure the plugin:
 
 ```text
-Install and configure td-opencode-plugin (v0.8.2):
+Install and configure td-opencode-plugin (v0.9.0):
 1. If `fuelix-api-key` is not already in my macOS Keychain (`security find-generic-password -s fuelix-api-key -a "$USER"`), call `openchamber_secret` (`secret.request`, label "FueliX API key", placeholder "sk-...") to ask for it on a private card, store it in my login Keychain under service `fuelix-api-key` via `/usr/bin/security -i` without printing or logging the key, and delete the temporary secret file.
 2. Call `openchamber_secret` (`secret.request`, label "TypeSafe Jev API key (optional)", placeholder "gzak_...") to ask for my TELUS TypeSafe gateway key on a private card. If I save one, store it in my login Keychain under service `typesafe-api-key` via `/usr/bin/security -i` without printing or logging the key, and delete the temporary secret file.
-3. Update `~/.config/opencode/opencode.json` (keeping a backup first) to register `{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.8.2", "options": { "jev": { "enabled": true } } }` in `plugins` (set `jev.enabled` to `false` if I declined the TypeSafe key) and remove any old `provider.fuelix-openai`, `provider.fuelix`, `providers.fuelix-anthropic`, or legacy `jev-plugin.js` entries.
+3. Update `~/.config/opencode/opencode.json` (keeping a backup first) to register `{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.9.0", "options": { "jev": { "enabled": true } } }` in `plugins` (set `jev.enabled` to `false` if I declined the TypeSafe key) and remove any old `provider.fuelix-openai`, `provider.fuelix`, `providers.fuelix-anthropic`, or legacy `jev-plugin.js` entries.
 ```
 
 ### OpenChamber: plugin and extension together
@@ -51,12 +51,13 @@ Install and configure td-opencode-plugin (v0.8.2):
 Use OpenChamber 2.7.0 or later. Open **Settings → Extensions** and add this repository URL:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.8.2
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.9.0
 ```
 
-Review and approve the status-report file access, Small Model and session access, local guard service, and
-**Add a plugin to OpenCode**. OpenChamber loads the bundled plugin and adds **TD-Plugin extension** to the rail.
-The package ships built files; no local build is needed.
+The pinned v0.9.0 release includes guards and requests Small Model and session access, status-report access, a local
+service, and **Add a plugin to OpenCode**. OpenChamber loads the bundled plugin and adds **TD-Plugin extension** to the
+rail. The package ships built files; no local build is needed. The current source separates guards into an independent
+extension, so its TD-Plugin package no longer requests guard permissions.
 
 If the plugin is already listed in your OpenCode configuration, remove that manual entry before installing the combined
 package. Do not install both copies. If you already installed the status-only `extension/` folder, remove that extension
@@ -73,7 +74,7 @@ Add the plugin to `~/.config/opencode/opencode.json` and pin the release tag:
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.8.2", "options": {} }]
+  "plugins": [{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.9.0", "options": {} }]
 }
 ```
 
@@ -90,7 +91,7 @@ does not expand `~` in this path, and it reloads the plugin when files in the fo
 dependencies, so the clone needs no `bun install`. To update, check out the newer tag in the clone:
 
 ```bash
-git clone --branch v0.8.2 https://github.com/fsodanogm2dev/td-opencode-plugin.git ~/td-opencode-plugin
+git clone --branch v0.9.0 https://github.com/fsodanogm2dev/td-opencode-plugin.git ~/td-opencode-plugin
 ```
 
 ```jsonc
@@ -202,10 +203,8 @@ variant of that model:
 
 ## TD-Plugin extension
 
-The OpenChamber extension shows the plugin's recorded configuration and latest
-model-discovery result. It also manages saved execution guards. You inspect generated rules before saving or enabling
-them. The plugin rejects matching permission-checked actions before execution. See [`docs/guards.md`](docs/guards.md)
-for scope, release, and enforcement limits.
+The OpenChamber extension shows the plugin's recorded configuration and latest model-discovery result. Execution guards
+are managed by a separate extension. See [`docs/guards.md`](docs/guards.md) for scope, release, and enforcement limits.
 
 The status view separates the latest check from shared model-change history. Earlier additions and removals remain
 available after an unchanged check or a plugin reload. See [`docs/model-history.md`](docs/model-history.md).

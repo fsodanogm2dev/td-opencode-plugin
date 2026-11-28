@@ -2,8 +2,8 @@
  * Reasoning variants for FueliX models.
  *
  * This module replicates `packages/core/src/variant.ts` of OpenCode 2.0.32 for the three packages that FueliX
- * providers use, with the default support `[{ type: "effort" }]`. The output must match the live OpenCode registry.
- * `test/fixtures/fuelix/variants-live-2.0.32.json` holds the captured reference.
+ * providers use, with the default support `[{ type: "effort" }]`. The output matches the live OpenCode registry
+ * except for model-specific overrides. `test/fixtures/fuelix/variants-live-2.0.32.json` holds the captured reference.
  */
 
 import type { FuelixProviderID } from "./catalog-types.ts"
@@ -80,6 +80,30 @@ const openaiChat: Protocol = (_, support) => {
   return efforts(support.values ?? EFFORTS, (effort) => ({ reasoningEffort: effort }))
 }
 
+/**
+ * Kimi K3.1 always reasons and accepts `reasoning_effort` low, high, and max
+ * (https://aws.amazon.com/blogs/machine-learning/introducing-kimi-k3-1-pro-on-amazon-bedrock/).
+ * FueliX maps `kimi-k3.1` to `global.moonshotai.kimi-k3.1`. An HTTP 200 for `medium` does not prove it applies.
+ */
+const KIMI_K3_1_MODEL_ID = "kimi-k3.1"
+const KIMI_K3_1_EFFORTS = ["low", "high", "max"]
+
+/**
+ * Grok 4.7 reasons, but its Vertex AI route (`vertex_ai/xai/grok-4.7`) does not support `reasoning_effort` in Chat
+ * Completions (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/partner-models/grok/capabilities/reasoning.md.txt).
+ * FueliX accepts any value at HTTP level, but nothing shows that it applies one. This is a provider-specific control
+ * limitation, not a lack of reasoning, so the model exposes no selectable variants.
+ */
+const GROK_4_7_MODEL_ID = "grok-4.7"
+
+const fuelixChat: Protocol = (model, support) => {
+  if (support.type === "effort" && !support.values && model.modelID === GROK_4_7_MODEL_ID) return []
+  if (support.type === "effort" && !support.values && model.modelID === KIMI_K3_1_MODEL_ID) {
+    return openaiChat(model, { type: "effort", values: KIMI_K3_1_EFFORTS })
+  }
+  return openaiChat(model, support)
+}
+
 const openaiResponses: Protocol = (_, support) => {
   if (support.type !== "effort") return []
   return efforts(support.values ?? ["none", "minimal", ...EFFORTS, "xhigh"], (effort) => ({
@@ -113,7 +137,7 @@ const anthropicMessages: Protocol = (model, support) => {
 const PROTOCOLS: Readonly<Record<FuelixProviderID, Protocol>> = {
   "fuelix-openai": openaiResponses,
   "fuelix-anthropic": anthropicMessages,
-  fuelix: openaiChat,
+  fuelix: fuelixChat,
 }
 
 /** Packages that each FueliX provider uses. */

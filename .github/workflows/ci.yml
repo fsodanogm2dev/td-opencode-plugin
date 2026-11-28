@@ -31,7 +31,7 @@ jobs:
       - name: Typecheck extension
         run: bun run extension:typecheck
       - name: Test root
-        run: bun test test/unit
+        run: bun run test
       - name: Test extension
         run: bun run extension:test
       - name: Check extension manifest

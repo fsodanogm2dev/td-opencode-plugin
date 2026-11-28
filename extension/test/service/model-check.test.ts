@@ -3,10 +3,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { parseManualCheckRequest } from "../../../src/fuelix/manual-check.ts"
 import { createApp } from "../../service/app.ts"
-import { backendSchema } from "../../service/backend-port.ts"
 import { ApiError } from "../../service/contract.ts"
 import { nodeFs } from "../../service/ports.ts"
-import { FakeBridge, TOKEN, call, makeApp, makeEnv, type Env } from "./support/harness.ts"
+import { TOKEN, call, makeApp, makeEnv, type Env } from "./support/harness.ts"
 
 let env: Env
 afterEach(() => env?.cleanup())
@@ -109,10 +108,8 @@ describe("POST /model-check", () => {
           },
         },
       }),
-      schema: backendSchema,
       root: env.root,
       token: TOKEN,
-      bridge: new FakeBridge(),
       log: (code) => logged.push(code),
     })
     const response = await call(app, "POST", "/model-check")

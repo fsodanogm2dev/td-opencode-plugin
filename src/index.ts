@@ -7,7 +7,6 @@
 
 import type { Plugin } from "@opencode/plugin"
 import { setupFuelix } from "./fuelix/index.ts"
-import { setupGuards } from "./guards/index.ts"
 import { setupJev } from "./jev/index.ts"
 import { createFileManualCheckSource, type ManualCheckSource } from "./fuelix/manual-check.ts"
 import { createFileStatusWriter, type StatusReportWriter } from "./fuelix/status.ts"
@@ -24,7 +23,6 @@ function errorMessage(error: unknown): string {
 
 /** The setup steps. Tests replace them to prove the order and the failure isolation. */
 export interface PluginSteps {
-  readonly setupGuards: typeof setupGuards
   readonly setupFuelix: typeof setupFuelix
   readonly setupJev: typeof setupJev
   readonly statusReport: () => StatusReportWriter
@@ -32,7 +30,7 @@ export interface PluginSteps {
   readonly manualCheck?: () => ManualCheckSource
 }
 
-const defaultSteps: PluginSteps = { setupGuards, setupFuelix, setupJev, statusReport: createFileStatusWriter }
+const defaultSteps: PluginSteps = { setupFuelix, setupJev, statusReport: createFileStatusWriter }
 
 export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
   return {
@@ -42,17 +40,8 @@ export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
       const log = createLogger({ debug: options.debug })
       for (const warning of options.warnings) log.warn(warning)
 
-      // Order matters: Guards, then FueliX, then Jev. Each step has its own try/catch, and cleanup runs in reverse.
+      // Order: FueliX, then Jev. Each step has its own try/catch, and cleanup runs in reverse.
       const cleanups: Cleanup[] = []
-
-      // The guards register first, so a guard denial is already set when Jev sees a permission request. Jev must not
-      // send a command that a guard denies to TypeSafe. The guards are also removed last. A failure is logged as an
-      // error without the error body. The guards are then NOT enforced, and the runtime report says `registered: false`.
-      try {
-        cleanups.push(await steps.setupGuards(ctx, log))
-      } catch {
-        log.error("TD-Plugin guards are NOT enforced: setup failed")
-      }
 
       // A FueliX setup failure is logged and does not stop OpenCode.
       try {
@@ -64,7 +53,7 @@ export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
         log.error("FueliX setup failed", { error: errorMessage(error) })
       }
 
-      // Jev is independent of FueliX and of the guards. Its error text is never logged, because it could carry
+      // Jev is independent of FueliX. Its error text is never logged, because it could carry
       // TypeSafe data.
       try {
         cleanups.push(await steps.setupJev(ctx, options.jev, log))

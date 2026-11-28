@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 (beta), 2026-11-28
+
+### Changed
+
+- **Breaking:** Execution guards move to a separate OpenChamber extension with its own OpenCode plugin. Install the
+  guard extension and confirm its plugin is running before upgrading TD-Plugin, or active guards stop being enforced.
+  Existing guard data stays in `~/.td-opencode-plugin/guards/`. The TD-Plugin extension continues to show plugin setup
+  and request model checks.
+- The model catalog now lists six models that the live FueliX gateway serves but the bundled catalog
+  (`data/fuelix-models.json`) did not: `claude-haiku-5-5-ca`, `gemini-4-hydrogen`, `gemini-4-neon`, `gpt-6.2-sol`,
+  `gemma-4-saif`, and `mistral-large-4`.
+
 ## 0.8.2 (beta), 2026-11-18
 
 ### Changed

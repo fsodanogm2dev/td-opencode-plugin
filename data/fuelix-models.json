@@ -432,6 +432,49 @@
         "Matched 2 inventory deployments. Price comes from anthropic/claude-haiku-5-5 (highest input price). Inventory limits are the minimum across: anthropic/claude-haiku-5-5, vertex_ai/claude-haiku-5-5@default."
       ]
     },
+    "claude-haiku-5-5-ca": {
+      "provider": "fuelix-anthropic",
+      "kind": "chat",
+      "name": "claude-haiku-5-5-ca",
+      "limit": {
+        "context": 1000000,
+        "output": 128000
+      },
+      "input": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 0.11,
+        "output": 0.55,
+        "cacheRead": 0.011,
+        "cacheWrite": 0.1375
+      },
+      "costTiers": [
+        {
+          "contextOver": 200000,
+          "input": 0.55,
+          "output": 2.75,
+          "cacheRead": 0.055,
+          "cacheWrite": 0.6875
+        }
+      ],
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: bedrock/ca.anthropic.claude-haiku-5-5."
+      ]
+    },
     "claude-opus": {
       "provider": "fuelix-anthropic",
       "kind": "chat",
@@ -1907,6 +1950,76 @@
         "Inventory deployment: vertex_ai/gemini-4-argon."
       ]
     },
+    "gemini-4-hydrogen": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "gemini-4-hydrogen",
+      "limit": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": [
+        "text",
+        "image",
+        "audio",
+        "video"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 1.5,
+        "output": 7.5,
+        "cacheRead": 0.075,
+        "cacheWrite": 0
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: vertex_ai/gemini-4-hydrogen."
+      ]
+    },
+    "gemini-4-neon": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "gemini-4-neon",
+      "limit": {
+        "context": 1048576,
+        "output": 65536
+      },
+      "input": [
+        "text",
+        "image",
+        "audio",
+        "video"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 3,
+        "output": 15,
+        "cacheRead": 0.15,
+        "cacheWrite": 0
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: vertex_ai/gemini-4-neon."
+      ]
+    },
     "gemma-4-26b-a4b-it": {
       "provider": "fuelix",
       "kind": "chat",
@@ -1973,6 +2086,42 @@
       "notes": [
         "Matched 2 inventory deployments. Price comes from openai/google.gemma-4-31b (highest input price). Inventory limits are the minimum across: openai/google.gemma-4-31b, gemini/gemma-4-31b-it.",
         "Inventory input modalities text differ from the configured text,image; configured value kept."
+      ]
+    },
+    "gemma-4-saif": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "gemma-4-saif",
+      "limit": {
+        "context": 256000,
+        "output": 32768
+      },
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": false,
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "mixed"
+      },
+      "notes": [
+        "Inventory deployment: openai/kpn01-gemma4-31b-it-fp8.",
+        "limit borrowed from gemma-4-saif-kidc (same deployment openai/kpn01-gemma4-31b-it-fp8).",
+        "cost borrowed from gemma-4-saif-kidc (same deployment openai/kpn01-gemma4-31b-it-fp8).",
+        "tool support borrowed from gemma-4-saif-kidc (same deployment openai/kpn01-gemma4-31b-it-fp8).",
+        "reasoning support borrowed from gemma-4-saif-kidc (same deployment openai/kpn01-gemma4-31b-it-fp8)."
       ]
     },
     "gemma-4-saif-kidc": {
@@ -3273,6 +3422,84 @@
         "Route checked: POST /v1/responses with this model ID returns HTTP 200."
       ]
     },
+    "gpt-6.2-sol": {
+      "provider": "fuelix-openai",
+      "kind": "chat",
+      "name": "gpt-6.2-sol",
+      "limit": {
+        "context": 1050000,
+        "output": 128000
+      },
+      "input": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cacheRead": 0.1,
+        "cacheWrite": 0
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: openai/openai.gpt-6.2-sol."
+      ]
+    },
+    "grok-4.7": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "grok-4.7",
+      "limit": {
+        "context": 500000,
+        "output": 32000
+      },
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 2,
+        "output": 6,
+        "cacheRead": 0.5,
+        "cacheWrite": 0
+      },
+      "costTiers": [
+        {
+          "contextOver": 200000,
+          "input": 4,
+          "output": 12,
+          "cacheRead": 1,
+          "cacheWrite": 0
+        }
+      ],
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: vertex_ai/xai/grok-4.7.",
+        "The inventory states a context window of 500000 and no output limit. The output limit 32000 is a manual safety fallback that OpenCode needs, because it requires a numeric output. It is not a verified model maximum.",
+        "Added alone from fuelix/LLM-Inventory@c73cb55a1f7c59f430254a1b14e763e0521916f8 and a live GET /v1/models listing, with no routing seed entry. The provider comes from the routing rule and the name is the ID. The other entries come from the older inventory named in the file sources."
+      ]
+    },
     "imagen-3": {
       "provider": "fuelix",
       "kind": "image",
@@ -3399,6 +3626,40 @@
       "notes": [
         "Inventory deployment: vertex_ai/gemini-2.5-flash-image.",
         "Inventory limit ?/1290 (context/output) differs from the configured 480/0; configured value kept."
+      ]
+    },
+    "kimi-k3.1": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "kimi-k3.1",
+      "limit": {
+        "context": 1048576,
+        "output": 131072
+      },
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cacheRead": 0.2,
+        "cacheWrite": 5
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: bedrock/global.moonshotai.kimi-k3.1.",
+        "Added alone from fuelix/LLM-Inventory@c73cb55a1f7c59f430254a1b14e763e0521916f8 and a live GET /v1/models listing, with no routing seed entry. The provider comes from the routing rule and the name is the ID. The other entries come from the older inventory named in the file sources."
       ]
     },
     "llama-3.2-90b": {
@@ -3562,6 +3823,39 @@
       },
       "notes": [
         "No active inventory deployment matches this ID. Metadata comes from the routing seed."
+      ]
+    },
+    "mistral-large-4": {
+      "provider": "fuelix",
+      "kind": "chat",
+      "name": "mistral-large-4",
+      "limit": {
+        "context": 128000,
+        "output": 32000
+      },
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "tools": true,
+      "reasoning": true,
+      "cost": {
+        "input": 0.77,
+        "output": 2.31,
+        "cacheRead": 0.77,
+        "cacheWrite": 0
+      },
+      "status": "active",
+      "listed": true,
+      "sources": {
+        "routing": "rule",
+        "metadata": "inventory"
+      },
+      "notes": [
+        "Inventory deployment: azure_ai/mistral-large-4-latest.",
+        "The inventory states no context or output limit. The context 128000 and output 32000 are a manual safety fallback that OpenCode needs, because it requires a numeric output. They are not verified model maximums."
       ]
     },
     "o3-mini": {
