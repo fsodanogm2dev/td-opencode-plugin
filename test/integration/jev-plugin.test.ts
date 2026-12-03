@@ -15,6 +15,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { FAKE_KEY } from "./fuelix-helpers.ts"
 import { redactText } from "../../src/jev/redact.ts"
@@ -372,6 +373,38 @@ const paddingLines = (text: string) => text.split("\n").filter((line) => line.in
 const logFiles = (stack: JevStack) => jevDataFiles(stack.server).filter((path) => path.endsWith(".log"))
 
 describe("Jev compression", () => {
+  test("OpenChamber classifier credentials come from the isolated server HOME and drive compression only", async () => {
+    const key = "opaque-fake-openchamber-integration-key"
+    const stack = await start({
+      jev: { credentials: "openchamber-classifier", model: "jev-latest", baseURL: "http://127.0.0.1:1" },
+      env: { TYPESAFE_BASE_URL: "http://127.0.0.1:2" },
+      points: { safetyPreCheck: { mode: "off" } },
+      permission: { shell: "allow" },
+      jevMock: scopeAMock,
+    })
+    // No OPENCHAMBER_DATA_DIR: the server must use its isolated HOME, not the operating-system account home.
+    const directory = join(stack.server.dirs.home, ".config", "openchamber")
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const classifierFile = join(directory, "classifier-endpoint.json")
+    const fixture = JSON.stringify({ version: 1, endpoint: { url: `${stack.jev.url}/v1/systemone`, model: "jev-preview", key } })
+    await writeFile(classifierFile, fixture, { mode: 0o600 })
+
+    const result = await drivePrompt({ stack, prompt: "run the tests", steps: [shellStep(CLEAN_FAILING_COMMAND), { text: "done" }] })
+    expect(result.permissions).toEqual([])
+    expect(toolOutput(result.tools[0])).toContain("Jev test-output summary")
+    expect(stack.jev.requests.length).toBe(1)
+    const [call] = stack.jev.requests
+    expect(isCompressionRequest(call!)).toBe(true)
+    expect(call?.headers.authorization).toBe(`Bearer ${key}`)
+    expect(call?.body.model).toBe("jev-latest")
+    expect(JSON.stringify(call?.body)).not.toContain(key)
+    expect(stack.server.logs()).not.toContain(key)
+    expect(JSON.stringify((await stack.server.api("GET", "/api/provider")).json)).not.toContain(key)
+    expect(JSON.stringify(stack.gateway.mock.requests)).not.toContain(key)
+    expect(filesContaining(stack.server.dirs.root, key)).toEqual([classifierFile])
+    expect(readFileSync(classifierFile, "utf8")).toBe(fixture)
+  }, 180_000)
+
   test("clean failing output: a shorter summary reaches history and the next model; excerpts stay readable in a private log", async () => {
     const raw = rawCleanOutput()
     expect(raw.length).toBeGreaterThan(5000)

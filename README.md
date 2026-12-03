@@ -40,10 +40,10 @@ The repository `fsodanogm2dev/td-opencode-plugin` is public. Installing it over 
 Paste this prompt into an OpenChamber chat to let the agent request your FueliX and TypeSafe Jev keys on private cards, store them in your macOS login Keychain, and configure the plugin:
 
 ```text
-Install and configure td-opencode-plugin (v0.9.0):
+Install and configure td-opencode-plugin (v0.10.0):
 1. If `fuelix-api-key` is not already in my macOS Keychain (`security find-generic-password -s fuelix-api-key -a "$USER"`), call `openchamber_secret` (`secret.request`, label "FueliX API key", placeholder "sk-...") to ask for it on a private card, store it in my login Keychain under service `fuelix-api-key` via `/usr/bin/security -i` without printing or logging the key, and delete the temporary secret file.
 2. Call `openchamber_secret` (`secret.request`, label "TypeSafe Jev API key (optional)", placeholder "gzak_...") to ask for my TELUS TypeSafe gateway key on a private card. If I save one, store it in my login Keychain under service `typesafe-api-key` via `/usr/bin/security -i` without printing or logging the key, and delete the temporary secret file.
-3. Update `~/.config/opencode/opencode.json` (keeping a backup first) to register `{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.9.0", "options": { "jev": { "enabled": true } } }` in `plugins` (set `jev.enabled` to `false` if I declined the TypeSafe key) and remove any old `provider.fuelix-openai`, `provider.fuelix`, `providers.fuelix-anthropic`, or legacy `jev-plugin.js` entries.
+3. Update `~/.config/opencode/opencode.json` (keeping a backup first) to register `{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.10.0", "options": { "jev": { "enabled": true } } }` in `plugins` (set `jev.enabled` to `false` if I declined the TypeSafe key) and remove any old `provider.fuelix-openai`, `provider.fuelix`, `providers.fuelix-anthropic`, or legacy `jev-plugin.js` entries.
 ```
 
 ### OpenChamber: plugin and extension together
@@ -51,13 +51,13 @@ Install and configure td-opencode-plugin (v0.9.0):
 Use OpenChamber 2.7.0 or later. Open **Settings → Extensions** and add this repository URL:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.9.0
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.10.0
 ```
 
-The pinned v0.9.0 release includes guards and requests Small Model and session access, status-report access, a local
-service, and **Add a plugin to OpenCode**. OpenChamber loads the bundled plugin and adds **TD-Plugin extension** to the
-rail. The package ships built files; no local build is needed. The current source separates guards into an independent
-extension, so its TD-Plugin package no longer requests guard permissions.
+The pinned v0.10.0 release requests status-report access, a local service for model-check requests, and **Add a plugin
+to OpenCode**. OpenChamber loads the bundled plugin and adds **TD-Plugin extension** to the rail. The package ships
+built files; no local build is needed. Execution guards live in a separate extension, so this package does not request
+guard permissions.
 
 If the plugin is already listed in your OpenCode configuration, remove that manual entry before installing the combined
 package. Do not install both copies. If you already installed the status-only `extension/` folder, remove that extension
@@ -74,7 +74,7 @@ Add the plugin to `~/.config/opencode/opencode.json` and pin the release tag:
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": [{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.9.0", "options": {} }]
+  "plugins": [{ "package": "github:fsodanogm2dev/td-opencode-plugin#v0.10.0", "options": {} }]
 }
 ```
 
@@ -91,7 +91,7 @@ does not expand `~` in this path, and it reloads the plugin when files in the fo
 dependencies, so the clone needs no `bun install`. To update, check out the newer tag in the clone:
 
 ```bash
-git clone --branch v0.9.0 https://github.com/fsodanogm2dev/td-opencode-plugin.git ~/td-opencode-plugin
+git clone --branch v0.10.0 https://github.com/fsodanogm2dev/td-opencode-plugin.git ~/td-opencode-plugin
 ```
 
 ```jsonc

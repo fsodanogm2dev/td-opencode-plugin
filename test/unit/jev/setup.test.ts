@@ -148,6 +148,41 @@ describe("setupJev", () => {
     expect(fake.editor.names["typesafe-ai"]).toBe("TypeSafe")
   })
 
+  test("classifier mode never registers or queries TypeSafe and sends nothing when its file is unavailable", async () => {
+    const fake = fakeCtx()
+    let lookups = 0
+    let requests = 0
+    fake.ctx.integration.connection.active = async () => (lookups++, { id: "fake-connection" })
+    fake.ctx.integration.connection.resolve = async () => (lookups++, { type: "key", key: "fake-typesafe-store-key" })
+    const dir = "missing-relative-override"
+    const { log, lines } = fakeLog()
+    const cleanup = await setupJev(
+      fake.ctx,
+      { ...enabled({ credentials: "openchamber-classifier" }, { safetyPreCheck: { mode: "off" }, testCompression: { mode: "shadow" } }), keychainService: "typesafe-api-key" },
+      log,
+      baseDeps({
+        env: { OPENCHAMBER_DATA_DIR: dir, TYPESAFE_API_KEY: "fake-typesafe-env-key", TYPESAFE_BASE_URL: "https://ignored.example" },
+        platform: "darwin",
+        exec: async () => (lookups++, { exitCode: 0, stdout: "fake-typesafe-keychain-key" }),
+        fetch: async () => (requests++, new Response("")),
+        fileExists: () => (lookups++, true),
+      }),
+    )
+    try {
+      expect(fake.calls).toEqual(["register shell.create.before", "register tool.execute.after"])
+      const output = "FAIL test/marker.test.ts\n" + "PASS test/other.test.ts\n".repeat(100)
+      const event = { tool: "shell", sessionID: "s", id: "c", status: "completed", result: { content: output } }
+      await fake.hooks.get("tool.execute.after")![0]!(event)
+      expect(lookups).toBe(0)
+      expect(requests).toBe(0)
+      expect(event.result.content).toBe(output)
+      expect(lines).toContain("warn OpenChamber classifier credential not found or invalid; upstream Jev checks are skipped until one is configured")
+      expect(lines.join("\n")).not.toContain(dir)
+    } finally {
+      await cleanup()
+    }
+  })
+
   test("an existing integration keeps its methods and gains the env method", async () => {
     const fake = fakeCtx()
     fake.editor.existing.add("typesafe-ai")

@@ -70,7 +70,7 @@ describe("buildModelInfo", () => {
 
   test("unknown model gets defaults and reports incomplete fields", () => {
     const { info, incomplete } = buildModelInfo("fuelix-openai", "gpt-9-new", undefined)
-    expect(incomplete).toEqual(["cost", "limit", "capabilities"])
+    expect(incomplete).toEqual(["cost", "limit", "capabilities", "variants", "name", "time"])
     expect(info.cost).toEqual([])
     expect(info.limit).toEqual({ context: 200000, output: 32000 })
     expect(info.name).toBe("gpt-9-new")
@@ -141,7 +141,186 @@ describe("enrichFromUpstream", () => {
     expect(upstreamProviderID("fuelix", "mistral-large")).toBe("mistral")
     expect(upstreamProviderID("fuelix", "deepseek-r1")).toBe("deepseek")
     expect(upstreamProviderID("fuelix", "llama-4")).toBe("meta")
-    expect(upstreamProviderID("fuelix", "qwen")).toBeUndefined()
+    expect(upstreamProviderID("fuelix", "muse-ember-1.0")).toBe("meta")
+    expect(upstreamProviderID("fuelix", "ergo-1.0")).toBe("amazon-bedrock")
+    expect(upstreamProviderID("fuelix", "grok-4.7")).toBe("xai")
+    expect(upstreamProviderID("fuelix", "kimi-k3.1")).toBe("moonshotai")
+    expect(upstreamProviderID("fuelix", "qwen3-coder")).toBe("alibaba")
+    expect(upstreamProviderID("fuelix", "unknown-brand-1")).toBeUndefined()
+  })
+
+  function fakeListEditor(providers: Record<string, Record<string, unknown>>) {
+    const records = Object.entries(providers).map(([id, models]) => ({
+      provider: { id },
+      models: new Map(Object.entries(models).map(([mid, m]) => [mid, { id: mid, modelID: mid, ...(m as Record<string, unknown>) }])),
+    }))
+    return {
+      get: (id: string) => records.find((r) => r.provider.id === id),
+      list: () => records,
+    } as never
+  }
+
+  test("enriches newly pulled models across all upstream providers with variants, name, limits, cost, capabilities, and release time", () => {
+    const editor = fakeListEditor({
+      "amazon-bedrock": {
+        "global.amazon.ergo-1.0": {
+          name: "Ergo 1.0 (Global)",
+          cost: [{ input: 1, output: 3, cache: { read: 0.03, write: 1.25 } }],
+          limit: { context: 1_048_576, output: 131_072 },
+          capabilities: { tools: true, input: ["text"], output: ["text"], temperature: false },
+          variants: [
+            { id: "low", body: { additionalModelRequestFields: { reasoningConfig: { maxReasoningEffort: "low" } } } },
+            { id: "medium", body: { additionalModelRequestFields: { reasoningConfig: { maxReasoningEffort: "medium" } } } },
+            { id: "high", body: { additionalModelRequestFields: { reasoningConfig: { maxReasoningEffort: "high" } } } },
+            { id: "xhigh", body: { additionalModelRequestFields: { reasoningConfig: { maxReasoningEffort: "xhigh" } } } },
+            { id: "max", body: { additionalModelRequestFields: { reasoningConfig: { maxReasoningEffort: "max" } } } },
+          ],
+          time: { released: 1_796_083_200_000 },
+        },
+      },
+      engy: {
+        "ergo-1.0": {
+          name: "Reseller Ergo",
+          cost: [{ input: 0.65, output: 1.95, cache: { read: 0.02, write: 0 } }],
+          limit: { context: 1_178_624, output: 131_072 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          variants: [{ id: "low" }],
+        },
+      },
+      meta: {
+        "muse-ember-1.0": {
+          name: "Muse Ember",
+          cost: [
+            { input: 0.1, output: 0.5, cache: { read: 0.004, write: 0 } },
+            { tier: { type: "context", size: 200_000 }, input: 0.3, output: 1.5, cache: { read: 0.012, write: 0 } },
+          ],
+          limit: { context: 1_048_576, output: 524_288 },
+          capabilities: { tools: true, input: ["text", "image", "video", "pdf", "audio"], output: ["text"], temperature: true },
+          variants: [
+            { id: "minimal", settings: { reasoningEffort: "minimal", reasoningSummary: "auto" } },
+            { id: "low", settings: { reasoningEffort: "low", reasoningSummary: "auto" } },
+            { id: "medium", settings: { reasoningEffort: "medium", reasoningSummary: "auto" } },
+            { id: "high", settings: { reasoningEffort: "high", reasoningSummary: "auto" } },
+            { id: "xhigh", settings: { reasoningEffort: "xhigh", reasoningSummary: "auto" } },
+            { id: "max", settings: { reasoningEffort: "max", reasoningSummary: "auto" } },
+          ],
+          time: { released: 1_794_182_400_000 },
+        },
+      },
+    })
+
+    // Ergo 1.0 matches amazon-bedrock/global.amazon.ergo-1.0 over third-party reseller engy, cleans `(Global)`,
+    // and translates Bedrock variant IDs into FueliX Chat Completions `{ reasoningEffort }` settings.
+    const ergo = buildModelInfo("fuelix", "ergo-1.0", undefined)
+    const ergoFilled = enrichFromUpstream(editor, "fuelix", "ergo-1.0", ergo.info, ergo.incomplete)
+    expect(ergoFilled).toEqual(["cost", "limit", "capabilities", "variants", "name", "time"])
+    expect(ergo.info.name).toBe("Ergo 1.0")
+    expect(ergo.info.limit).toEqual({ context: 1_048_576, output: 131_072 })
+    expect(ergo.info.cost as unknown).toEqual([{ input: 1, output: 3, cache: { read: 0.03, write: 1.25 } }])
+    expect(ergo.info.capabilities).toEqual({ tools: true, input: ["text"], output: ["text"], temperature: false })
+    expect(ergo.info.variants as unknown).toEqual([
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "medium", settings: { reasoningEffort: "medium" } },
+      { id: "high", settings: { reasoningEffort: "high" } },
+      { id: "xhigh", settings: { reasoningEffort: "xhigh" } },
+      { id: "max", settings: { reasoningEffort: "max" } },
+    ])
+    expect(ergo.info.time).toEqual({ released: 1_796_083_200_000 })
+
+    // Muse Ember matches meta/muse-ember-1.0 with tiered pricing, full modalities, and all 6 effort levels.
+    const ember = buildModelInfo("fuelix", "muse-ember-1.0", undefined)
+    enrichFromUpstream(editor, "fuelix", "muse-ember-1.0", ember.info, ember.incomplete)
+    expect(ember.info.name).toBe("Muse Ember")
+    expect(ember.info.limit).toEqual({ context: 1_048_576, output: 524_288 })
+    expect(ember.info.cost as unknown).toEqual([
+      { input: 0.1, output: 0.5, cache: { read: 0.004, write: 0 } },
+      { tier: { type: "context", size: 200_000 }, input: 0.3, output: 1.5, cache: { read: 0.012, write: 0 } },
+    ])
+    expect(ember.info.capabilities.input as string[]).toEqual(["text", "image", "video", "pdf", "audio"])
+    expect(ember.info.variants.map((v) => v.id as string)).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
+  })
+
+  test("removes default reasoning variants when the upstream model has no variants", () => {
+    const editor = fakeListEditor({
+      openai: {
+        "gpt-9-plain": {
+          name: "GPT-9 Plain",
+          cost: [{ input: 1, output: 4, cache: { read: 0.25, write: 0 } }],
+          limit: { context: 500_000, output: 64_000 },
+          capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+          variants: [],
+        },
+      },
+    })
+    const { info, incomplete } = buildModelInfo("fuelix-openai", "gpt-9-plain", undefined)
+    expect(info.variants.length).toBeGreaterThan(0)
+    const filled = enrichFromUpstream(editor, "fuelix-openai", "gpt-9-plain", info, incomplete)
+    expect(filled).toContain("variants")
+    expect(info.variants).toEqual([])
+  })
+
+  test("matches FueliX regional/deployment suffixes and merges missing cost from secondary providers", () => {
+    const editor = fakeListEditor({
+      anthropic: {
+        "claude-haiku-5-5": {
+          name: "Claude Haiku 5.5",
+          cost: [],
+          limit: { context: 1_000_000, output: 128_000 },
+          capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"], temperature: false },
+          variants: [{ id: "none" }, { id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }, { id: "max" }],
+          time: { released: 1_791_331_200_000 },
+        },
+      },
+      "google-vertex": {
+        "claude-haiku-5-5@default": {
+          name: "Claude Haiku 5.5",
+          cost: [{ input: 0.1, output: 0.5, cache: { read: 0.01, write: 0.125 } }],
+          limit: { context: 1_000_000, output: 128_000 },
+          capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"] },
+          variants: [{ id: "low" }, { id: "high" }],
+        },
+      },
+    })
+    const { info, incomplete } = buildModelInfo("fuelix-anthropic", "claude-haiku-5-5-ca", undefined)
+    enrichFromUpstream(editor, "fuelix-anthropic", "claude-haiku-5-5-ca", info, incomplete)
+    expect(info.name).toBe("Claude Haiku 5.5")
+    expect(info.limit).toEqual({ context: 1_000_000, output: 128_000 })
+    // Cost was missing on anthropic and filled from google-vertex; variants stayed authoritative from anthropic.
+    expect(info.cost as unknown).toEqual([{ input: 0.1, output: 0.5, cache: { read: 0.01, write: 0.125 } }])
+    expect(info.variants.map((v) => v.id as string)).toEqual(["none", "low", "medium", "high", "xhigh", "max"])
+  })
+
+  test("never matches FueliX's own providers during upstream enrichment", () => {
+    const editor = fakeListEditor({
+      fuelix: {
+        "brand-new-model": {
+          name: "Self",
+          cost: [{ input: 99, output: 99, cache: { read: 0, write: 0 } }],
+          limit: { context: 999_999, output: 99_999 },
+          capabilities: { tools: true, input: ["text"], output: ["text"] },
+          variants: [],
+        },
+      },
+    })
+    const { info, incomplete } = buildModelInfo("fuelix", "brand-new-model", undefined)
+    expect(enrichFromUpstream(editor, "fuelix", "brand-new-model", info, incomplete)).toEqual([])
+  })
+
+  test("applies FueliX gateway variant override even when upstream lists unsupported efforts (muse-wonder-1.0)", () => {
+    const editor = fakeListEditor({
+      meta: {
+        "muse-wonder-1.0": {
+          name: "Muse Wonder",
+          cost: [{ input: 4, output: 20, cache: { read: 0.2, write: 0 } }],
+          limit: { context: 1_048_576, output: 131_072 },
+          capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"], temperature: true },
+          variants: [{ id: "minimal" }, { id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }, { id: "max" }],
+        },
+      },
+    })
+    const { info, incomplete } = buildModelInfo("fuelix", "muse-wonder-1.0", undefined)
+    enrichFromUpstream(editor, "fuelix", "muse-wonder-1.0", info, incomplete)
+    expect(info.variants.map((v) => v.id as string)).toEqual(["minimal", "low", "medium", "high", "xhigh"])
   })
 })
 

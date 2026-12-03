@@ -125,12 +125,46 @@ export interface SummaryInput {
   readonly logPath: string
   /** OpenCode had already truncated the output that this plugin received. */
   readonly truncatedByOpenCode: boolean
+  /** A complete line that reports the estimated saving. It goes right after the header. */
+  readonly savedTokensLine?: string
+}
+
+/**
+ * One token is about four characters. This rounds to the nearest token and fills `estimatedSavedTokens`. Telemetry
+ * `estimatedTokens` uses the same characters / 4 estimate but rounds up with `Math.ceil`.
+ */
+export const estimateTokens = (chars: number): number => Math.round(chars / 4)
+
+/**
+ * The line that reports the estimated saving. `width` is the digit width that the line must occupy, so that the
+ * line length does not depend on the number alone. Spare width becomes spaces before the parenthesis.
+ */
+export function savedTokensLine(saved: number, width: number): string {
+  const digits = String(saved)
+  return `Estimated tokens saved: ~${digits}${" ".repeat(Math.max(0, width - digits.length))} (estimate from characters / 4, not billed tokens)`
+}
+
+/**
+ * Chooses the reported saving so that it equals `estimateTokens(originalChars - finalChars)`, where `finalChars` is the
+ * length of the final summary that already contains the line. The line holds its own number, so the search fixes the
+ * digit width first and checks that the number fits. Returns `undefined` when no width is consistent.
+ */
+export function reportSavedTokens(originalChars: number, baseChars: number): { readonly saved: number; readonly line: string } | undefined {
+  const fixed = savedTokensLine(0, 1).length - 1
+  for (let width = 1; width <= 12; width++) {
+    // `+ 1` is the newline that joins the line to the summary.
+    const finalChars = baseChars + 1 + fixed + width
+    const saved = estimateTokens(originalChars - finalChars)
+    if (saved >= 0 && String(saved).length <= width) return { saved, line: savedTokensLine(saved, width) }
+  }
+  return undefined
 }
 
 export function buildSummary(input: SummaryInput): string {
   const { excerpt } = input
   const lines = [
     `[Jev test-output summary: ${input.originalChars} characters reduced to an excerpt. The classification is an estimate.]`,
+    ...(input.savedTokensLine === undefined ? [] : [input.savedTokensLine]),
     `Classification: ${input.choice}${input.confidence === undefined ? "" : ` (confidence ${input.confidence.toFixed(2)})`}`,
     `Flaky probability: ${input.flaky.toFixed(2)}`,
     `Protected log, a redacted copy of the output${input.truncatedByOpenCode ? " that OpenCode had already truncated" : ""}: ${input.logPath}`,
@@ -254,7 +288,7 @@ export function createTestOutputHandler(runtime: JevPointRuntime, options: TestC
       // A write that finished after dispose must not change the result.
       if (runtime.disposed) return
       const truncatedByOpenCode = (isRecord(result.output) && result.output.truncated === true) || result.metadata?.truncated === true
-      const summary = buildSummary({
+      const summaryInput = {
         excerpt,
         originalChars: original.length,
         choice,
@@ -262,8 +296,12 @@ export function createTestOutputHandler(runtime: JevPointRuntime, options: TestC
         flaky,
         logPath,
         truncatedByOpenCode,
-      })
-      if (summary.length >= original.length) {
+      }
+      const bare = buildSummary(summaryInput)
+      // The reported saving is measured against the final text, which includes the line that reports it.
+      const report = reportSavedTokens(original.length, bare.length)
+      const summary = report ? buildSummary({ ...summaryInput, savedTokensLine: report.line }) : bare
+      if (!report || summary.length >= original.length || estimateTokens(original.length - summary.length) !== report.saved) {
         runtime.record({ ...base, ...decided, applied: false, outputChars: summary.length })
         return
       }
@@ -274,7 +312,7 @@ export function createTestOutputHandler(runtime: JevPointRuntime, options: TestC
         applied: true,
         outputChars: summary.length,
         estimatedTokens: Math.ceil(summary.length / 4),
-        estimatedSavedTokens: Math.round((original.length - summary.length) / 4),
+        estimatedSavedTokens: estimateTokens(original.length - summary.length),
       })
     } catch {
       // The original result stays.

@@ -4,7 +4,7 @@
  * Enabled, it registers in this order, and one failure disposes everything registered so far and throws a constant
  * error (`JEV_SETUP_FAILED`), so no TypeSafe text reaches the outer log:
  *
- * 1. The `typesafe-ai` integration (key and `TYPESAFE_API_KEY` methods) for `/connect`.
+ * 1. In TypeSafe credential mode, the `typesafe-ai` integration for `/connect`.
  * 2. The shell hook that removes `TYPESAFE_API_KEY` from agent shell commands (`scrubShellEnv`).
  * 3. The shared runtime: key provider, client, telemetry writer, and private log store. Creating it reads no key.
  *    The key resolves on the first check, so a later `/connect` takes effect.
@@ -23,7 +23,7 @@ import type { Logger } from "../log.ts"
 import { defaultJevRoot, JevArtifacts } from "./artifacts.ts"
 import type { JevCache } from "./cache.ts"
 import { createJevClient, type FetchFn } from "./client.ts"
-import { createJevKeyProvider, TYPESAFE_ENV_NAME, TYPESAFE_INTEGRATION_ID } from "./credentials.ts"
+import { createClassifierKeyProvider, createJevKeyProvider, TYPESAFE_ENV_NAME, TYPESAFE_INTEGRATION_ID } from "./credentials.ts"
 import type { JevOptions } from "./options.ts"
 import { registerReasoning } from "./points/reasoning.ts"
 import { disposeAll, registerSafety, type Registration } from "./points/safety.ts"
@@ -72,6 +72,7 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
 
   const env = deps.env ?? process.env
   const home = deps.homeDir ?? homedir()
+  const classifier = options.credentials === "openchamber-classifier"
   const registrations: Registration[] = []
   let runtimeDispose: (() => Promise<void>) | undefined
 
@@ -82,17 +83,19 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
 
   try {
     // 1. Integration, for /connect.
-    registrations.push(
-      await ctx.integration.transform((integrations) => {
-        if (!integrations.get(TYPESAFE_INTEGRATION_ID)) {
-          integrations.method.update({ integrationID: TYPESAFE_INTEGRATION_ID, method: { type: "key", label: "TypeSafe API key" } })
-        }
-        integrations.update(TYPESAFE_INTEGRATION_ID, (integration) => {
-          integration.name = "TypeSafe"
-        })
-        integrations.method.update({ integrationID: TYPESAFE_INTEGRATION_ID, method: { type: "env", names: [TYPESAFE_ENV_NAME] } })
-      }),
-    )
+    if (!classifier) {
+      registrations.push(
+        await ctx.integration.transform((integrations) => {
+          if (!integrations.get(TYPESAFE_INTEGRATION_ID)) {
+            integrations.method.update({ integrationID: TYPESAFE_INTEGRATION_ID, method: { type: "key", label: "TypeSafe API key" } })
+          }
+          integrations.update(TYPESAFE_INTEGRATION_ID, (integration) => {
+            integration.name = "TypeSafe"
+          })
+          integrations.method.update({ integrationID: TYPESAFE_INTEGRATION_ID, method: { type: "env", names: [TYPESAFE_ENV_NAME] } })
+        }),
+      )
+    }
 
     // 2. Shell hook.
     if (options.scrubShellEnv) {
@@ -104,31 +107,34 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
     }
 
     // The legacy file holds a clear-text key. Only its existence is checked, to point the user to the migration.
-    const exists = deps.fileExists ?? ((path: string) => existsSync(path))
-    try {
-      if (legacyConfigPaths(env, home).some((path) => exists(path))) {
-        log.warn("A legacy Jev file (jev.json) exists. This plugin does not read it. Store the TypeSafe key in the Keychain, /connect, or TYPESAFE_API_KEY.")
+    if (!classifier) {
+      const exists = deps.fileExists ?? existsSync
+      try {
+        if (legacyConfigPaths(env, home).some((path) => exists(path))) {
+          log.warn("A legacy Jev file (jev.json) exists. This plugin does not read it. Store the TypeSafe key in the Keychain, /connect, or TYPESAFE_API_KEY.")
+        }
+      } catch {
+        // The check is advisory.
       }
-    } catch {
-      // The check is advisory.
     }
 
     // 3. Runtime.
     const points = options.points
     const anyPoint = Object.values(points).some((point) => point.mode !== "off")
     if (anyPoint) {
-      const keys = createJevKeyProvider({
-        keychainService: options.keychainService,
-        platform: deps.platform ?? process.platform,
-        exec: deps.exec ?? defaultExec,
-        env,
-        integration: ctx.integration,
-        log,
-        ...(deps.keychainCache ? { keychainCache: deps.keychainCache } : {}),
-        ...(deps.now ? { now: deps.now } : {}),
-      })
+      const keyOptions = { env, log, ...(deps.now ? { now: deps.now } : {}) }
+      const keys = classifier
+        ? createClassifierKeyProvider({ ...keyOptions, homeDir: home })
+        : createJevKeyProvider({
+            ...keyOptions,
+            keychainService: options.keychainService,
+            platform: deps.platform ?? process.platform,
+            exec: deps.exec ?? defaultExec,
+            integration: ctx.integration,
+            ...(deps.keychainCache ? { keychainCache: deps.keychainCache } : {}),
+          })
       const client = createJevClient({
-        baseURL: options.baseURL,
+        ...(classifier ? {} : { baseURL: options.baseURL }),
         model: options.model,
         keys,
         locationScope: ctx.location?.directory ?? "",

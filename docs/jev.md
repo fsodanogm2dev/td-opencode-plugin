@@ -4,10 +4,17 @@ Jev is a TypeSafe model that returns typed decisions and probabilities. It does 
 This plugin ports decision points from [opencode-jev-plugin](https://github.com/fsodanogm2dev/opencode-jev-plugin)
 to OpenCode V2. It uses direct HTTPS requests, without a broker or a separate `jev.json` file.
 
-Jev is disabled by default. Enabling it sends selected information to TypeSafe, outside FueliX. Check your
+Jev is disabled by default. Enabling it sends selected information to the configured Jev endpoint, outside FueliX. Check your
 organization's data policy before enabling it on company projects.
 
 ## Enable
+
+The combined OpenChamber package uses default options, so Jev remains disabled there. To enable Jev with custom
+options, use the standalone plugin and the extension-only folder described in
+[the installation guide](../README.md#standalone-opencode-plugin). Do not load the bundled and standalone plugin
+at the same time. The status panel reports FueliX; Jev observations remain in its separate telemetry file.
+
+### Use a TypeSafe key
 
 Store the TypeSafe key in the macOS Keychain, connect through `/connect` and select **TypeSafe**, or set
 `TYPESAFE_API_KEY` in the OpenCode server environment. The Keychain service name is `typesafe-api-key`.
@@ -16,16 +23,11 @@ login Keychain, or run `security add-generic-password -U -s typesafe-api-key -a 
 The resolver uses the first available key in that order. The **TypeSafe** connection appears after you enable Jev
 in the options below. If you use `/connect`, enable Jev first, then connect. Do not put a key in plugin options.
 
-Add `jev` to the options of your existing plugin entry:
-
-The combined OpenChamber package uses default options, so Jev remains disabled there. To enable Jev with custom
-options, use the standalone plugin and the extension-only folder described in
-[the installation guide](../README.md#standalone-opencode-plugin). Do not load the bundled and standalone plugin
-at the same time. The status panel reports FueliX; Jev observations remain in its separate telemetry file.
+Add `jev` to the options of your existing plugin entry, as in this example:
 
 ```jsonc
 {
-  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.8.2",
+  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.10.0",
   "options": {
     "jev": { "enabled": true, "model": "jev-1.14.0" }
   }
@@ -35,6 +37,41 @@ at the same time. The status panel reports FueliX; Jev observations remain in it
 With no TypeSafe key, upstream checks are unavailable. Local destructive-command checks still ask when safety is
 enabled. FueliX continues to work. A key added through `/connect` takes effect after the resolver's five-second cache
 expires. Keychain misses are retried after at least five minutes.
+
+### Reuse the OpenChamber classifier
+
+If OpenChamber already has a Jev classifier configured for the same user as the OpenCode server, use
+`credentials: "openchamber-classifier"` in the plugin options. This example enables compression only:
+
+```jsonc
+"jev": {
+  "enabled": true,
+  "credentials": "openchamber-classifier",
+  "model": "jev-latest",
+  "points": {
+    "safetyPreCheck": { "mode": "off" },
+    "testCompression": { "mode": "enforce" }
+  }
+}
+```
+
+The plugin reads the URL and key together from OpenChamber's `classifier-endpoint.json` without copying the key
+to another store. It uses `~/.config/openchamber` under the OpenCode server's home directory unless
+`OPENCHAMBER_DATA_DIR` is set in the server environment. That override must be an absolute directory. An empty
+override prevents lookup; it does not use the default.
+
+The server user must own the directory and file. The directory must not be writable by group or other users.
+Each ancestor must be owned by root or the server user and must not be writable by group or other users, except
+for root-owned directories with the sticky bit set. No component of the path may be a symlink. The file must
+have one hard link, mode `0600` or more restrictive, and at most 16 KiB. The key must be nonempty and contain only
+printable ASCII characters without spaces.
+
+The classifier URL must be the full System One endpoint, including `/v1/systemone`. The plugin does not append
+the path or follow redirects. It requires HTTPS except on loopback IP addresses for tests, and rejects URLs with
+credentials, queries, or fragments. `model` still comes from the plugin options. The resolver caches the pair in
+memory for five seconds. If the classifier file is missing or invalid, compression leaves the output unchanged.
+There is no fallback to Keychain, `/connect`, or `TYPESAFE_API_KEY`. The `baseURL`, `keychainService`, and
+`TYPESAFE_BASE_URL` overrides do not apply in this mode.
 
 ## Decision points
 
@@ -94,6 +131,7 @@ its normal compaction handles long histories.
 "jev": {
   "enabled": false,
   "model": "jev-1.14.0",
+  "credentials": "typesafe",
   "baseURL": "https://typesafe-gateway.k8smos.telus.gizmos.run",
   "keychainService": "typesafe-api-key", // false disables Keychain lookup
   "scrubShellEnv": true,
@@ -113,9 +151,11 @@ its normal compaction handles long histories.
 ```
 
 `off` skips a point. `shadow` evaluates without modifying behavior. `enforce` applies safety and compression
-decisions. Invalid options fall back to defaults and produce warnings that do not contain the invalid value.
+decisions. An invalid `credentials` value disables Jev. Other invalid options fall back to defaults. Warnings do
+not repeat invalid values.
 
-`baseURL` defaults to the TELUS TypeSafe gateway (`https://typesafe-gateway.k8smos.telus.gizmos.run`). You can also set
+With `credentials: "typesafe"`, `baseURL` defaults to the TELUS TypeSafe gateway
+(`https://typesafe-gateway.k8smos.telus.gizmos.run`). You can also set
 `TYPESAFE_BASE_URL` in the server environment, or set `options.jev.baseURL` to the TELUS gateway or
 `https://api.typesafe.ai`. Other custom endpoints in `options.jev.baseURL` require
 `TD_OPENCODE_ALLOW_CUSTOM_JEV_URL=1` in the server environment. HTTPS is required except
@@ -130,7 +170,7 @@ The default model is pinned to `jev-1.14.0`. You can explicitly select another v
 
 Safety sends bounded command text. Compression sends bounded failure excerpts. Shadow points send the latest user
 request; skill observations also send skill IDs and descriptions. The plugin redacts recognized secret formats
-and the active TypeSafe key before transmission. It does not send the whole repository or transcript.
+and the active Jev key before transmission. It does not send the whole repository or transcript.
 
 TypeSafe says it does not train Jev on customer requests or responses. Zero data retention is available to enterprise
 customers; enabling this plugin does not establish that your account has it. See
@@ -153,8 +193,8 @@ prompt, or test-output text. Selected skill IDs are stored as hashes. Its two fi
 Plugin-owned logs and temporary remnants older than seven days are eligible for cleanup. Logs have time-based
 retention, not a total disk-size limit. OpenCode's own stored history follows OpenCode's retention policy.
 
-Token figures derived from character counts are estimates. They do not establish billing savings or account for
-prompt-cache costs. This release does not claim measured savings.
+The compression summary estimates tokens saved from the difference in character counts. The estimate does not
+measure billed tokens or account for prompt-cache costs.
 
 ## Migrate from the standalone Jev plugin
 

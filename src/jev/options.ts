@@ -5,6 +5,7 @@
  * "jev": {
  *   "enabled": false,
  *   "model": "jev-1.14.0",
+ *   "credentials": "typesafe",
  *   "baseURL": "https://typesafe-gateway.k8smos.telus.gizmos.run",
  *   "keychainService": "typesafe-api-key",
  *   "scrubShellEnv": true,
@@ -18,8 +19,7 @@
  * }
  * ```
  *
- * Invalid values fall back to defaults and add a warning. Parsing never throws. A warning never contains a value that
- * the user supplied for a secret field.
+ * Invalid values fall back to defaults and add a warning, except an invalid credential source disables Jev.
  */
 
 import type { Env, JevMode } from "./types.ts"
@@ -80,7 +80,8 @@ export interface JevOptions {
   readonly enabled: boolean
   /** Jev model version or alias (`jev-latest`, `jev-preview`). */
   readonly model: string
-  /** Origin without a path. The client appends `/v1/systemone`. */
+  readonly credentials: "typesafe" | "openchamber-classifier"
+  /** TypeSafe origin without a path. Not used with OpenChamber classifier credentials. */
   readonly baseURL: string
   /** macOS Keychain service of the TypeSafe key. `false` disables the Keychain lookup. */
   readonly keychainService: string | false
@@ -93,6 +94,7 @@ export interface JevOptions {
 export const DEFAULT_JEV_OPTIONS: JevOptions = {
   enabled: false,
   model: DEFAULT_JEV_MODEL,
+  credentials: "typesafe",
   baseURL: DEFAULT_JEV_BASE_URL,
   keychainService: DEFAULT_JEV_KEYCHAIN_SERVICE,
   scrubShellEnv: true,
@@ -161,6 +163,31 @@ export function resolveJevBaseURL(requested: string, env: Env, warnings: string[
   return validateBaseURL(normalized, "options.jev.baseURL", fallback, warnings) ?? fallback
 }
 
+function parseTypeSafeKeychainService(value: unknown, env: Env, warnings: string[]): string | false {
+  const fallback = DEFAULT_JEV_KEYCHAIN_SERVICE
+  if (value === false || value === undefined) return value ?? fallback
+  if (typeof value !== "string" || value.trim() === "") {
+    warnings.push(`options.jev.keychainService must be a non-empty string or false; using ${JSON.stringify(fallback)}`)
+    return fallback
+  }
+  const name = value.trim()
+  if (name === fallback) return name
+  // Project options must not select another stored credential without the server environment opt-in.
+  if (RESERVED_KEYCHAIN_SERVICES.includes(name.toLowerCase())) {
+    warnings.push(`options.jev.keychainService names a service that belongs to another credential and is ignored; using ${JSON.stringify(fallback)}`)
+  } else if (env[ALLOW_CUSTOM_JEV_KEYCHAIN_ENV] !== "1") {
+    warnings.push(`options.jev.keychainService is ignored because ${ALLOW_CUSTOM_JEV_KEYCHAIN_ENV} is not "1"; using ${JSON.stringify(fallback)}`)
+  } else return name
+  return fallback
+}
+
+function parseTypeSafeBaseURL(value: unknown, env: Env, warnings: string[]): string {
+  if (typeof value === "string" && value.trim() !== "") return resolveJevBaseURL(value.trim(), env, warnings)
+  const fallback = resolveEnvBaseURL(env, warnings) ?? DEFAULT_JEV_BASE_URL
+  if (value !== undefined) warnings.push(`options.jev.baseURL must be a non-empty string; using ${fallback}`)
+  return fallback
+}
+
 /**
  * @param raw The value of `options.jev`. `undefined` gives the defaults.
  * @param env The service environment, for the custom URL guard.
@@ -227,41 +254,17 @@ export function parseJevOptions(raw: unknown, env: Env, warnings: string[]): Jev
     if (field in root) warnings.push(`options.jev.${field} is not supported and is ignored`)
   }
 
-  // A project configuration can set options, and the Keychain service decides which stored secret goes to
-  // TypeSafe. A name other than the default therefore needs an explicit opt-in in the server environment, and the
-  // FueliX service is never accepted. Warnings never contain the supplied name.
-  let keychainService: string | false = defaults.keychainService
-  if (root.keychainService === false) keychainService = false
-  else if (root.keychainService !== undefined) {
-    const value = root.keychainService
-    if (typeof value !== "string" || value.trim() === "") {
-      warnings.push(`options.jev.keychainService must be a non-empty string or false; using ${JSON.stringify(defaults.keychainService)}`)
-    } else if (value.trim() !== defaults.keychainService) {
-      const name = value.trim()
-      if (RESERVED_KEYCHAIN_SERVICES.includes(name.toLowerCase())) {
-        warnings.push(`options.jev.keychainService names a service that belongs to another credential and is ignored; using ${JSON.stringify(defaults.keychainService)}`)
-      } else if (env[ALLOW_CUSTOM_JEV_KEYCHAIN_ENV] !== "1") {
-        warnings.push(`options.jev.keychainService is ignored because ${ALLOW_CUSTOM_JEV_KEYCHAIN_ENV} is not "1"; using ${JSON.stringify(defaults.keychainService)}`)
-      } else keychainService = name
-    }
-  }
+  const classifier = root.credentials === "openchamber-classifier"
+  const validCredentials = classifier || root.credentials === undefined || root.credentials === "typesafe"
+  if (!validCredentials) warnings.push('options.jev.credentials must be "typesafe" or "openchamber-classifier"; Jev is disabled')
+  if (classifier && root.baseURL !== undefined) warnings.push("options.jev.baseURL is ignored with OpenChamber classifier credentials")
+  if (classifier && root.keychainService !== undefined) warnings.push("options.jev.keychainService is ignored with OpenChamber classifier credentials")
 
   let model = defaults.model
   if (root.model !== undefined) {
     const value = typeof root.model === "string" ? root.model.trim() : ""
     if (JEV_MODEL_PATTERN.test(value)) model = value
     else warnings.push(`options.jev.model must be a Jev model such as "jev-1.14.0", "jev-latest", or "jev-preview"; using ${JSON.stringify(defaults.model)}`)
-  }
-
-  let baseURL: string
-  if (root.baseURL === undefined) {
-    baseURL = resolveEnvBaseURL(env, warnings) ?? defaults.baseURL
-  } else if (typeof root.baseURL === "string" && root.baseURL.trim() !== "") {
-    baseURL = resolveJevBaseURL(root.baseURL.trim(), env, warnings)
-  } else {
-    const fallback = resolveEnvBaseURL(env, warnings) ?? DEFAULT_JEV_BASE_URL
-    warnings.push(`options.jev.baseURL must be a non-empty string; using ${fallback}`)
-    baseURL = fallback
   }
 
   const pointsRaw = section(root, "jev", "points")
@@ -276,10 +279,11 @@ export function parseJevOptions(raw: unknown, env: Env, warnings: string[]): Jev
   const d = defaults.points
 
   return {
-    enabled: readBoolean(root, "jev", "enabled", defaults.enabled),
+    enabled: readBoolean(root, "jev", "enabled", defaults.enabled) && validCredentials,
     model,
-    baseURL,
-    keychainService,
+    credentials: classifier ? "openchamber-classifier" : "typesafe",
+    baseURL: classifier || !validCredentials ? defaults.baseURL : parseTypeSafeBaseURL(root.baseURL, env, warnings),
+    keychainService: classifier || !validCredentials ? false : parseTypeSafeKeychainService(root.keychainService, env, warnings),
     scrubShellEnv: readBoolean(root, "jev", "scrubShellEnv", defaults.scrubShellEnv),
     telemetry: readBoolean(root, "jev", "telemetry", defaults.telemetry),
     points: {

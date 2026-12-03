@@ -98,13 +98,40 @@ describe("kimi-k3.1", () => {
     expect(info.family).toBeUndefined()
   })
 
-  test("without the entry the runtime would fall back to defaults and cannot borrow upstream metadata", () => {
+  test("without the entry the runtime falls back to defaults when no upstream exists, and enriches from amazon-bedrock when present", () => {
     const { info, incomplete } = buildModelInfo("fuelix", "kimi-k3.1", undefined)
-    expect(incomplete).toEqual(["cost", "limit", "capabilities"])
+    expect(incomplete).toEqual(["cost", "limit", "capabilities", "variants", "name", "time"])
     expect(info.limit).toEqual({ context: 200_000, output: 32_000 })
     expect(info.capabilities.input as string[]).toEqual(["text"])
-    const editor = { get: () => { throw new Error("no upstream provider is expected") } }
-    expect(enrichFromUpstream(editor as never, "fuelix", "kimi-k3.1", info, incomplete)).toEqual([])
+    const emptyEditor = { get: () => undefined, list: () => [] }
+    expect(enrichFromUpstream(emptyEditor as never, "fuelix", "kimi-k3.1", info, incomplete)).toEqual([])
+
+    const bedrockRecord = {
+      provider: { id: "amazon-bedrock" },
+      models: new Map([
+        [
+          "global.moonshotai.kimi-k3.1",
+          {
+            id: "global.moonshotai.kimi-k3.1",
+            modelID: "global.moonshotai.kimi-k3.1",
+            name: "Kimi K3.1 Pro Highspeed (Global)",
+            cost: [{ input: 4, output: 20, cache: { read: 0.2, write: 5 } }],
+            limit: { context: 1_048_576, output: 131_072 },
+            capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+            variants: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "max" }],
+            time: { released: 1_792_713_600_000 },
+          },
+        ],
+      ]),
+    }
+    const richEditor = { get: (id: string) => (id === "amazon-bedrock" ? bedrockRecord : undefined), list: () => [bedrockRecord] }
+    const filled = enrichFromUpstream(richEditor as never, "fuelix", "kimi-k3.1", info, incomplete)
+    expect(filled).toEqual(["cost", "limit", "capabilities", "variants", "name", "time"])
+    expect(info.name).toBe("Kimi K3.1 Pro Highspeed")
+    expect(info.limit).toEqual({ context: 1_048_576, output: 131_072 })
+    expect(info.cost as unknown).toEqual([{ input: 4, output: 20, cache: { read: 0.2, write: 5 } }])
+    // FueliX Bedrock override keeps low, high, max even though upstream listed medium.
+    expect(info.variants.map((v) => v.id as string)).toEqual(["low", "high", "max"])
   })
 })
 

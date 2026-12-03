@@ -321,4 +321,134 @@ describe("setupFuelix", () => {
     const { cleanup } = await setup()
     await cleanup()
   })
+
+  test("newly discovered models get full model card data from editor.list() without calling remote fallback", async () => {
+    let remoteCalls = 0
+    const upstream = {
+      "amazon-bedrock": {
+        "global.amazon.ergo-1.0": {
+          name: "Ergo 1.0 (Global)",
+          cost: [{ input: 1, output: 3, cache: { read: 0.03, write: 1.25 } }],
+          limit: { context: 1_048_576, output: 131_072 },
+          capabilities: { tools: true, input: ["text"], output: ["text"], temperature: false },
+          variants: [{ id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }, { id: "max" }],
+          time: { released: 1796083200000 },
+        },
+      },
+      meta: {
+        "muse-ember-1.0": {
+          name: "Muse Ember",
+          cost: [{ input: 0.1, output: 0.5, cache: { read: 0.004, write: 0 } }],
+          limit: { context: 1_048_576, output: 524_288 },
+          capabilities: { tools: true, input: ["text", "image", "pdf"], output: ["text"], temperature: true },
+          variants: [{ id: "minimal" }, { id: "low" }, { id: "medium" }, { id: "high" }, { id: "xhigh" }, { id: "max" }],
+          time: { released: 1794182400000 },
+        },
+      },
+    }
+    const { fake } = await setup(
+      { upstream },
+      {
+        env: { FUELIX_API_KEY: KEY },
+        fetch: async () => modelsResponse("gpt-6-luna", "claude-opus", "gemini-3.5-flash", "ergo-1.0", "muse-ember-1.0"),
+        fetchModelCards: async () => {
+          remoteCalls++
+          return {}
+        },
+      },
+    )
+    await waitFor(() => fake.state.reloads >= 1)
+    const ergo = fake.providers.get("fuelix")?.models.get("ergo-1.0")
+    expect(ergo?.name).toBe("Ergo 1.0")
+    expect(ergo?.limit).toEqual({ context: 1_048_576, output: 131_072 })
+    expect(ergo?.cost).toEqual([{ input: 1, output: 3, cache: { read: 0.03, write: 1.25 } }])
+    expect(ergo?.variants.map((v: any) => v.id)).toEqual(["low", "medium", "high", "xhigh", "max"])
+    const ember = fake.providers.get("fuelix")?.models.get("muse-ember-1.0")
+    expect(ember?.name).toBe("Muse Ember")
+    expect(ember?.limit).toEqual({ context: 1_048_576, output: 524_288 })
+    expect(ember?.capabilities.input).toEqual(["text", "image", "pdf"])
+    expect(ember?.variants.map((v: any) => v.id)).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
+    // editor.list() resolved both models completely, so remote fallback never ran.
+    expect(remoteCalls).toBe(0)
+  })
+
+  test("falls back to remote model-card fetcher when editor lacks a newly pulled model, caches it, and respects cooldown", async () => {
+    let fetchCalls = 0
+    const { fake } = await setup(
+      { storage: { "fuelix/models": { fetchedAt: "x", ids: ["gpt-6-luna", "future-model-1"] } } },
+      {
+        fetchModelCards: async ({ targets }) => {
+          fetchCalls++
+          expect(targets.map((t) => t.modelID)).toEqual(["future-model-1"])
+          return {
+            "future-model-1": {
+              name: "Future Model 1",
+              limit: { context: 1_000_000, output: 128_000 },
+              cost: [{ input: 2, output: 8, cache: { read: 0.2, write: 0 } }],
+              capabilities: { tools: true, input: ["text", "image"], output: ["text"], temperature: true },
+              reasoning: true,
+              variantSupport: { type: "effort", values: ["low", "medium", "high", "xhigh"] },
+              released: 1796500000000,
+            },
+          }
+        },
+      },
+    )
+    await waitFor(() => fake.state.reloads >= 1)
+    const model = fake.providers.get("fuelix")?.models.get("future-model-1")
+    expect(model?.name).toBe("Future Model 1")
+    expect(model?.limit).toEqual({ context: 1_000_000, output: 128_000 })
+    expect(model?.cost).toEqual([{ input: 2, output: 8, cache: { read: 0.2, write: 0 } }])
+    expect(model?.capabilities.input).toEqual(["text", "image"])
+    expect(model?.variants.map((v: any) => v.id)).toEqual(["low", "medium", "high", "xhigh"])
+    expect(fake.storage.has("fuelix/model-cards")).toBe(true)
+    expect(fetchCalls).toBe(1)
+
+    // Re-running transforms does not re-fetch now that the cached card satisfies all core fields.
+    fake.runProviderTransforms()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(fetchCalls).toBe(1)
+  })
+
+  test("reloads providers when OpenCode emits models-dev.refreshed", async () => {
+    let pushEvent: ((event: { type: string }) => void) | undefined
+    const fake = createFakeCtx({
+      storage: { "fuelix/models": { fetchedAt: "x", ids: ["gpt-6-luna", "ergo-1.0"] } },
+    })
+    ;(fake.ctx as any).event = {
+      subscribe: ({ signal }: { signal?: AbortSignal }) => ({
+        async *[Symbol.asyncIterator]() {
+          while (!signal?.aborted) {
+            const event = await new Promise<{ type: string } | undefined>((resolve) => {
+              pushEvent = resolve
+              signal?.addEventListener("abort", () => resolve(undefined), { once: true })
+            })
+            if (!event) break
+            yield event
+          }
+        },
+      }),
+    }
+    const log = createMemoryLogger()
+    const cleanup = await setupFuelix(fake.ctx, options, log, deps())
+    fake.runProviderTransforms()
+    expect(fake.state.reloads).toBe(0)
+    await waitFor(() => pushEvent !== undefined)
+    pushEvent!({ type: "models-dev.refreshed" })
+    await waitFor(() => fake.state.reloads === 1)
+    await cleanup()
+  })
+
+  test("falls back to a curated catalog sibling when stripping a FueliX regional suffix offline", async () => {
+    const { fake } = await setup({
+      storage: { "fuelix/models": { fetchedAt: "x", ids: ["gpt-6-luna", "gpt-6-luna-ca"] } },
+    })
+    const sibling = fake.providers.get("fuelix-openai")?.models.get("gpt-6-luna-ca")
+    expect(sibling?.limit).toEqual({ context: 400000, output: 128000 })
+    expect(sibling?.cost).toEqual([
+      { input: 2.5, output: 10, cache: { read: 0.25, write: 0 } },
+      { tier: { type: "context", size: 200000 }, input: 5, output: 15, cache: { read: 0.5, write: 0 } },
+    ])
+    expect(sibling?.capabilities.input).toEqual(["text", "image"])
+  })
 })

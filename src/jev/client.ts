@@ -1,5 +1,5 @@
 /**
- * TypeSafe System One client: `POST {baseURL}/v1/systemone` with a Bearer key.
+ * System One client: POST to the classifier credential's URL, or `{baseURL}/v1/systemone` for a TypeSafe key.
  *
  * - `decide` never throws. A failure is a `JevFailure` with an allowlisted code and, for HTTP errors, a status.
  *   No upstream text, request text, or key appears in a failure.
@@ -21,6 +21,7 @@ import type {
   JevDecisionData,
   JevErrorCode,
   JevFailure,
+  JevKey,
   JevKeyProvider,
   JevOutcome,
   JevQuestion,
@@ -43,8 +44,8 @@ const QUESTION_ID = /^[A-Za-z0-9_-]{1,64}$/
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
 
 export interface JevClientOptions {
-  /** Origin without a path, already validated by `resolveJevBaseURL`. */
-  readonly baseURL: string
+  /** TypeSafe origin, already validated by `resolveJevBaseURL`. Omitted in classifier mode. */
+  readonly baseURL?: string
   /** Requested model name or alias. */
   readonly model: string
   readonly keys: JevKeyProvider
@@ -310,7 +311,7 @@ export function createJevClient(options: JevClientOptions): JevClient {
   const fetchFn: FetchFn = options.fetch ?? ((input, init) => fetch(input, init))
   const now = options.now ?? Date.now
   const cache = options.cache ?? globalJevCache()
-  const endpoint = `${options.baseURL.replace(/\/+$/, "")}/v1/systemone`
+  const typeSafeEndpoint = options.baseURL === undefined ? undefined : `${options.baseURL.replace(/\/+$/, "")}/v1/systemone`
   const semaphore = new Semaphore(
     Math.min(16, Math.max(1, Math.floor(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT))),
     Math.max(0, Math.floor(options.maxQueued ?? DEFAULT_MAX_QUEUED)),
@@ -318,7 +319,7 @@ export function createJevClient(options: JevClientOptions): JevClient {
   const flights = new Map<string, Flight>()
   let disposed = false
 
-  const startFlight = (body: string, key: string, questions: JevQuestions, timeoutMs: number, secret: string): Flight => {
+  const startFlight = (endpoint: string, body: string, key: string, questions: JevQuestions, timeoutMs: number, credential: JevKey): Flight => {
     const controller = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => {
@@ -335,7 +336,7 @@ export function createJevClient(options: JevClientOptions): JevClient {
           Promise.resolve().then(() =>
             fetchFn(endpoint, {
               method: "POST",
-              headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json", Accept: "application/json" },
+              headers: { Authorization: `Bearer ${credential.key}`, "Content-Type": "application/json", Accept: "application/json" },
               body,
               signal: controller.signal,
               redirect: "error",
@@ -356,7 +357,8 @@ export function createJevClient(options: JevClientOptions): JevClient {
           return fail("invalid-json")
         }
         const data = validateResponse(parsed, questions)
-        if (!data) return fail("invalid-response")
+        // An upstream model name can reach telemetry. A classifier that echoes the key is not a valid response.
+        if (!data || (credential.source === "openchamber-classifier" && data.model.includes(credential.key))) return fail("invalid-response")
         cache.set(key, data)
         return { ok: true, value: { ...data, requestedModel: options.model, cached: false, latencyMs: 0 } }
       } catch {
@@ -430,6 +432,8 @@ export function createJevClient(options: JevClientOptions): JevClient {
       // A key that arrives after the deadline, a caller abort, or a dispose starts nothing.
       if (why) return fail(why)
       if (!resolved) return fail("no-key")
+      const endpoint = resolved.source === "openchamber-classifier" ? resolved.endpoint : typeSafeEndpoint
+      if (!endpoint) return fail("no-key")
 
       // Input that redaction could not process whole (an oversize string, a cut-off structure) is never sent.
       let incomplete = false
@@ -458,7 +462,7 @@ export function createJevClient(options: JevClientOptions): JevClient {
       if (!flight) {
         // The shared request lives up to the maximum timeout. Each caller keeps its own deadline, and the request
         // aborts when its last caller leaves, so a short first caller never cuts a longer one.
-        const created = startFlight(body, key, request.questions, MAX_TIMEOUT_MS, resolved.key)
+        const created = startFlight(endpoint, body, key, request.questions, MAX_TIMEOUT_MS, resolved)
         flight = created
         flights.set(key, created)
         void created.promise.then(() => {

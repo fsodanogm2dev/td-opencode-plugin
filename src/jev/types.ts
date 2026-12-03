@@ -10,15 +10,17 @@ export type JevMode = "off" | "shadow" | "enforce"
 export const JEV_POINT_NAMES = ["safetyPreCheck", "testCompression", "skillPruning", "reasoningBudget"] as const
 export type JevPointName = (typeof JEV_POINT_NAMES)[number]
 
-/** Where the TypeSafe key came from. */
-export type JevKeySource = "keychain" | "credential-store" | "env"
-
-export interface JevKey {
+export type JevKey = {
   readonly key: string
-  readonly source: JevKeySource
+  readonly source: "keychain" | "credential-store" | "env"
+} | {
+  readonly key: string
+  readonly source: "openchamber-classifier"
+  /** Full URL read with this key. Never replace it with a TypeSafe origin. */
+  readonly endpoint: string
 }
 
-/** Resolves the TypeSafe key. Returns `undefined` when none is available. Never throws. */
+/** Resolves a Jev credential. Returns `undefined` when none is available. Never throws. */
 export interface JevKeyProvider {
   resolve(): Promise<JevKey | undefined>
 }

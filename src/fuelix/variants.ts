@@ -8,6 +8,14 @@
 
 import type { FuelixProviderID } from "./catalog-types.ts"
 
+export const EFFORT_VALUES = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
+export type EffortValue = (typeof EFFORT_VALUES)[number]
+const EFFORT_VALUE_SET: ReadonlySet<string> = new Set(EFFORT_VALUES)
+
+export type VariantSupport =
+  | { readonly type: "effort"; readonly values?: readonly string[] }
+  | { readonly type: "budget_tokens"; readonly min?: number; readonly max?: number }
+
 export interface PlainVariant {
   readonly id: string
   readonly settings: Record<string, unknown>
@@ -20,9 +28,14 @@ export interface VariantInput {
   readonly outputLimit: number
   /** `false` means the model has no reasoning controls. Unknown (`undefined`) uses the OpenCode default. */
   readonly reasoning?: boolean | undefined
+  /**
+   * Explicit reasoning support (for example, extracted from an upstream model card). Ignored when `reasoning === false`
+   * or when a FueliX-specific gateway override applies on `fuelix`.
+   */
+  readonly support?: VariantSupport | undefined
 }
 
-type Support = { readonly type: "effort"; readonly values?: readonly string[] } | { readonly type: "budget_tokens"; readonly min?: number; readonly max?: number }
+type Support = VariantSupport
 
 interface ModelRef {
   readonly modelID: string
@@ -96,10 +109,27 @@ const KIMI_K3_1_EFFORTS = ["low", "high", "max"]
  */
 const GROK_4_7_MODEL_ID = "grok-4.7"
 
+/**
+ * Gemini 4 Neon and Gemini 4 Hydrogen accept `reasoning_effort` low, medium, high, and xhigh on FueliX
+ * (`vertex_ai/gemini-4-neon`, `vertex_ai/gemini-4-hydrogen`); `max` is rejected with HTTP 400. Other Gemini routes
+ * (`gemini-4-argon`, `gemini-3.8-flash`) reject `xhigh` with HTTP 400 and stay on the default efforts.
+ */
+const GEMINI_XHIGH_MODEL_IDS = new Set(["gemini-4-neon", "gemini-4-hydrogen"])
+const GEMINI_XHIGH_EFFORTS = [...EFFORTS, "xhigh"]
+
+/**
+ * Muse Wonder 1.0 accepts `reasoning_effort` minimal, low, medium, high, and xhigh on FueliX's Google Cloud Vertex AI
+ * route; `none` and `max` are rejected with HTTP 400 (`Supported values: [minimal, low, medium, high, xhigh]`).
+ */
+const MUSE_WONDER_1_0_MODEL_ID = "muse-wonder-1.0"
+const MUSE_WONDER_1_0_EFFORTS = ["minimal", ...EFFORTS, "xhigh"]
+
 const fuelixChat: Protocol = (model, support) => {
-  if (support.type === "effort" && !support.values && model.modelID === GROK_4_7_MODEL_ID) return []
-  if (support.type === "effort" && !support.values && model.modelID === KIMI_K3_1_MODEL_ID) {
-    return openaiChat(model, { type: "effort", values: KIMI_K3_1_EFFORTS })
+  if (support.type === "effort") {
+    if (model.modelID === GROK_4_7_MODEL_ID) return []
+    if (model.modelID === KIMI_K3_1_MODEL_ID) return openaiChat(model, { type: "effort", values: KIMI_K3_1_EFFORTS })
+    if (GEMINI_XHIGH_MODEL_IDS.has(model.modelID)) return openaiChat(model, { type: "effort", values: GEMINI_XHIGH_EFFORTS })
+    if (model.modelID === MUSE_WONDER_1_0_MODEL_ID) return openaiChat(model, { type: "effort", values: MUSE_WONDER_1_0_EFFORTS })
   }
   return openaiChat(model, support)
 }
@@ -147,9 +177,47 @@ export const FUELIX_PACKAGES: Readonly<Record<FuelixProviderID, string>> = {
   fuelix: "@opencode/ai/providers/openai-compatible",
 }
 
+export interface ExtractedVariantSupport {
+  readonly reasoning: boolean
+  readonly support?: VariantSupport
+}
+
+function hasBudgetTokens(variant: { readonly settings?: unknown }): boolean {
+  const settings = variant.settings as { thinking?: unknown } | undefined
+  if (!settings || typeof settings !== "object") return false
+  const thinking = settings.thinking as { budgetTokens?: unknown } | undefined
+  return typeof thinking?.budgetTokens === "number" && Number.isFinite(thinking.budgetTokens) && thinking.budgetTokens > 0
+}
+
+/**
+ * Extracts protocol-independent reasoning support from an upstream OpenCode model's `variants` array.
+ * Returns `undefined` when `variants` is absent (unknown), `{ reasoning: false }` when the array is empty or
+ * exposes only a toggle (`thinking`) without effort levels, and `{ reasoning: true, support }` otherwise.
+ */
+export function extractVariantSupport(
+  variants: readonly { readonly id?: unknown; readonly settings?: unknown; readonly body?: unknown }[] | undefined,
+): ExtractedVariantSupport | undefined {
+  if (!Array.isArray(variants)) return undefined
+  if (variants.length === 0) return { reasoning: false }
+  if (variants.some((variant) => hasBudgetTokens(variant))) {
+    return { reasoning: true, support: { type: "budget_tokens", min: 1024 } }
+  }
+  const values: string[] = []
+  let hasThinkingToggle = false
+  for (const variant of variants) {
+    const id = typeof variant?.id === "string" ? variant.id : ""
+    if (id === "thinking") hasThinkingToggle = true
+    if (EFFORT_VALUE_SET.has(id) && !values.includes(id)) values.push(id)
+  }
+  if (values.some((value) => value !== "none")) return { reasoning: true, support: { type: "effort", values } }
+  if (hasThinkingToggle || values.length > 0) return { reasoning: false }
+  return { reasoning: true }
+}
+
 export function resolveVariants(input: VariantInput): PlainVariant[] {
   if (input.reasoning === false) return []
   const model: ModelRef = { modelID: input.modelID, outputLimit: input.outputLimit }
-  const variants = PROTOCOLS[input.providerID](model, { type: "effort" })
+  const support: Support = input.support ?? { type: "effort" }
+  const variants = PROTOCOLS[input.providerID](model, support)
   return variants.filter((variant, index) => variants.findIndex((other) => other.id === variant.id) === index)
 }

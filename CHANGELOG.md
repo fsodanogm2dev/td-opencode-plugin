@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0 (beta), 2026-12-03
+
+### Added
+
+- Jev can reuse the configured OpenChamber classifier URL and key without copying the key into OpenCode. See
+  [Jev setup](docs/jev.md#reuse-the-openchamber-classifier).
+
+### Fixed
+
+- Newly discovered FueliX models absent from `data/fuelix-models.json` now receive full model card metadata (display
+  name, context and output limits, base and tiered pricing, input and output modalities, tool and temperature
+  capabilities, reasoning modes translated to each FueliX provider protocol, and release date). The plugin matches
+  across all built-in OpenCode upstream providers (including prefixed, Bedrock, Vertex, and regional/deployment-suffixed
+  IDs), reloads when OpenCode refreshes `models.dev`, and falls back in the background to `docs.fuelix.ai` and
+  `models.dev` (cached in plugin storage, with no FueliX key sent) when OpenCode's registry does not yet hold the model.
+- `fuelix/muse-wonder-1.0` exposes `minimal`, `low`, `medium`, `high`, and `xhigh` reasoning effort levels and omits
+  `max`, which FueliX's Google Cloud Vertex route rejects with HTTP 400.
+
 ## 0.9.0 (beta), 2026-11-28
 
 ### Changed

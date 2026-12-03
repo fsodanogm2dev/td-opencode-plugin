@@ -20,6 +20,7 @@ import {
   type KeychainEntry,
 } from "../fuelix/credentials.ts"
 import type { Logger } from "../log.ts"
+import { readClassifierKey } from "./classifier-credentials.ts"
 import { RESERVED_KEYCHAIN_SERVICES } from "./options.ts"
 import type { Env, JevKey, JevKeyProvider } from "./types.ts"
 
@@ -103,11 +104,20 @@ export async function resolveJevKey(input: ResolveJevKeyInput): Promise<JevKey |
   return undefined
 }
 
-export interface JevKeyProviderInput extends ResolveJevKeyInput {
+interface KeyProviderOptions {
+  readonly log: Logger
+  readonly now?: () => number
   /** Milliseconds a resolution stays valid. Default `KEY_TTL_MS`. */
   readonly ttlMs?: number
   /** Longest wait for one resolution. A hung lookup is dropped after it. Default `KEY_RESOLUTION_TIMEOUT_MS`. */
   readonly resolutionTimeoutMs?: number
+}
+
+export interface JevKeyProviderInput extends ResolveJevKeyInput, KeyProviderOptions {}
+
+interface ClassifierKeyProviderInput extends KeyProviderOptions {
+  readonly env: Env
+  readonly homeDir: string
 }
 
 /** Longest wait for one key resolution. */
@@ -129,6 +139,18 @@ const TIMED_OUT = Symbol("timed out")
  * replace the key or the source of a newer lookup.
  */
 export function createJevKeyProvider(input: JevKeyProviderInput): JevKeyProviderHandle {
+  return createCachedKeyProvider(input, () => resolveJevKey(input), "TypeSafe key")
+}
+
+export function createClassifierKeyProvider(input: ClassifierKeyProviderInput): JevKeyProviderHandle {
+  return createCachedKeyProvider(input, () => readClassifierKey(input.env, input.homeDir), "OpenChamber classifier credential")
+}
+
+function createCachedKeyProvider(
+  input: KeyProviderOptions,
+  resolve: () => Promise<JevKey | undefined>,
+  label: "TypeSafe key" | "OpenChamber classifier credential",
+): JevKeyProviderHandle {
   const now = input.now ?? Date.now
   const ttlMs = input.ttlMs ?? KEY_TTL_MS
   const timeoutMs = input.resolutionTimeoutMs ?? KEY_RESOLUTION_TIMEOUT_MS
@@ -146,13 +168,13 @@ export function createJevKeyProvider(input: JevKeyProviderInput): JevKeyProvider
       timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs)
     })
     // The lookup never rejects. A result that arrives after its attempt timed out is dropped.
-    const lookup = resolveJevKey(input).catch(() => undefined)
+    const lookup = resolve().catch(() => undefined)
     const run = Promise.race([lookup, expired]).then((outcome) => {
       clearTimeout(timer)
       if (outcome === TIMED_OUT) {
         if (!warnedTimeout) {
           warnedTimeout = true
-          input.log.warn("TypeSafe key lookup timed out; upstream Jev checks are skipped for this call")
+          input.log.warn(`${label} lookup timed out; upstream Jev checks are skipped for this call`)
         }
         return undefined
       }
@@ -164,7 +186,8 @@ export function createJevKeyProvider(input: JevKeyProviderInput): JevKeyProvider
       if (outcome) warnedNoKey = false
       else if (!warnedNoKey) {
         warnedNoKey = true
-        input.log.warn("TypeSafe key not found; upstream Jev checks are skipped until one is configured")
+        const reason = label === "TypeSafe key" ? "not found" : "not found or invalid"
+        input.log.warn(`${label} ${reason}; upstream Jev checks are skipped until one is configured`)
       }
       return outcome
     })

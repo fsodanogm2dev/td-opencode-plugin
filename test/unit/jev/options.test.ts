@@ -21,6 +21,7 @@ describe("parseJevOptions", () => {
     expect(warnings).toEqual([])
     expect(options).toEqual(DEFAULT_JEV_OPTIONS)
     expect(options.enabled).toBe(false)
+    expect(options.credentials).toBe("typesafe")
     expect(options.model).toBe("jev-1.14.0")
     expect(options.baseURL).toBe("https://typesafe-gateway.k8smos.telus.gizmos.run")
     expect(options.keychainService).toBe("typesafe-api-key")
@@ -36,6 +37,26 @@ describe("parseJevOptions", () => {
       expect(options).toEqual(DEFAULT_JEV_OPTIONS)
       expect(warnings).toEqual(["options.jev must be an object; using defaults"])
     }
+  })
+
+  test("classifier credentials ignore project routing and Keychain options and server TypeSafe overrides", () => {
+    const secret = "private-option-marker"
+    const { options, warnings } = parse(
+      { enabled: true, credentials: "openchamber-classifier", model: "jev-latest", baseURL: `https://${secret}.example`, keychainService: secret },
+      { [TYPESAFE_BASE_URL_ENV]: `https://${secret}.example`, [ALLOW_CUSTOM_JEV_URL_ENV]: "1", [ALLOW_CUSTOM_JEV_KEYCHAIN_ENV]: "1" },
+    )
+    expect(options).toMatchObject({ enabled: true, credentials: "openchamber-classifier", model: "jev-latest", keychainService: false, baseURL: DEFAULT_JEV_BASE_URL })
+    expect(warnings).toEqual([
+      "options.jev.baseURL is ignored with OpenChamber classifier credentials",
+      "options.jev.keychainService is ignored with OpenChamber classifier credentials",
+    ])
+  })
+
+  test("a misspelled credential source disables Jev rather than falling back", () => {
+    expect(parse({ enabled: true, credentials: "typesafe" }).options.enabled).toBe(true)
+    const { options, warnings } = parse({ enabled: true, credentials: "private-option-marker" })
+    expect(options.enabled).toBe(false)
+    expect(warnings).toEqual(['options.jev.credentials must be "typesafe" or "openchamber-classifier"; Jev is disabled'])
   })
 
   test("valid values are accepted", () => {

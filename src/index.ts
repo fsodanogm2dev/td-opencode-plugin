@@ -9,6 +9,7 @@ import type { Plugin } from "@opencode/plugin"
 import { setupFuelix } from "./fuelix/index.ts"
 import { setupJev } from "./jev/index.ts"
 import { createFileManualCheckSource, type ManualCheckSource } from "./fuelix/manual-check.ts"
+import { createRemoteModelCardFetcher, type ModelCardFetcher } from "./fuelix/model-cards.ts"
 import { createFileStatusWriter, type StatusReportWriter } from "./fuelix/status.ts"
 import { createLogger } from "./log.ts"
 import { parseOptions } from "./options.ts"
@@ -26,8 +27,10 @@ export interface PluginSteps {
   readonly setupFuelix: typeof setupFuelix
   readonly setupJev: typeof setupJev
   readonly statusReport: () => StatusReportWriter
-  /** Source of manual model check requests. The default reads the file below the home directory. */
+  /** Source of manual check requests. The default reads the file below the home directory. */
   readonly manualCheck?: () => ManualCheckSource
+  /** Remote fallback fetcher for model cards not in the catalog or OpenCode's upstream registry. */
+  readonly fetchModelCards?: () => ModelCardFetcher
 }
 
 const defaultSteps: PluginSteps = { setupFuelix, setupJev, statusReport: createFileStatusWriter }
@@ -48,6 +51,7 @@ export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
         cleanups.push(await steps.setupFuelix(ctx, options.fuelix, log, {
             statusReport: steps.statusReport(),
             manualCheck: steps.manualCheck?.() ?? createFileManualCheckSource(),
+            fetchModelCards: steps.fetchModelCards?.() ?? createRemoteModelCardFetcher(),
           }))
       } catch (error) {
         log.error("FueliX setup failed", { error: errorMessage(error) })

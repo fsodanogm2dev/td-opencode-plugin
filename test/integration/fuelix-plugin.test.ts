@@ -22,10 +22,12 @@ import { type IsolatedServer, pluginEntry, startIsolatedServer, waitFor } from "
 const TIMEOUT = 120_000
 const NEW_ID = "gpt-7-preview-test"
 const REMOVED_ID = "gpt-4o-mini"
+/** Live FueliX models absent from `data/fuelix-models.json` that must receive full upstream model cards at runtime. */
+const ENRICHED_NEW_IDS = ["ergo-1.0", "muse-ember-1.0", "muse-wonder-1.0"] as const
 
 describe("FueliX plugin in an isolated OpenCode server", () => {
   const catalog: Catalog = loadCatalog()
-  const mockList = [...listedChatIDs(catalog).filter((id) => id !== REMOVED_ID), NEW_ID].sort()
+  const mockList = [...listedChatIDs(catalog).filter((id) => id !== REMOVED_ID), NEW_ID, ...ENRICHED_NEW_IDS].sort()
   let mock: MockFuelix
   let server: IsolatedServer
   let models: ApiModel[]
@@ -71,6 +73,55 @@ describe("FueliX plugin in an isolated OpenCode server", () => {
     const found = models.filter((m) => m.id === NEW_ID)
     expect(found.map((m) => m.providerID)).toEqual(["fuelix-openai"])
     expect(found[0]!.limit).toEqual({ context: 200_000, output: 32_000 })
+  })
+
+  test("newly pulled models absent from the catalog receive full upstream model card data", () => {
+    for (const id of ENRICHED_NEW_IDS) expect(entryFor(catalog, id)).toBeUndefined()
+
+    const ergo = models.find((m) => m.id === "ergo-1.0") as
+      | (ApiModel & { capabilities?: { tools: boolean; input: string[]; output: string[]; temperature?: boolean }; time?: { released: number } })
+      | undefined
+    expect(ergo?.providerID).toBe("fuelix")
+    expect(ergo?.name).toBe("Ergo 1.0")
+    expect(ergo?.limit).toEqual({ context: 1_048_576, output: 131_072 })
+    expect(ergo?.cost.length).toBeGreaterThan(0)
+    expect(ergo?.cost[0]).toMatchObject({ input: 1, output: 3 })
+    expect(ergo?.capabilities?.tools).toBe(true)
+    expect(ergo?.variants).toEqual([
+      { id: "low", settings: { reasoningEffort: "low" } },
+      { id: "medium", settings: { reasoningEffort: "medium" } },
+      { id: "high", settings: { reasoningEffort: "high" } },
+      { id: "xhigh", settings: { reasoningEffort: "xhigh" } },
+      { id: "max", settings: { reasoningEffort: "max" } },
+    ])
+    expect(ergo?.time?.released).toBeGreaterThan(0)
+
+    const ember = models.find((m) => m.id === "muse-ember-1.0") as
+      | (ApiModel & { capabilities?: { tools: boolean; input: string[]; output: string[] }; time?: { released: number } })
+      | undefined
+    expect(ember?.providerID).toBe("fuelix")
+    expect(ember?.name).toBe("Muse Ember")
+    expect(ember?.limit.context).toBe(1_048_576)
+    expect(ember?.limit.output).toBeGreaterThanOrEqual(128_000)
+    expect(ember?.cost.length).toBeGreaterThanOrEqual(2)
+    expect(ember?.cost[0]).toMatchObject({ input: 0.1, output: 0.5 })
+    expect(ember?.capabilities?.input).toContain("image")
+    expect(ember?.capabilities?.input).toContain("pdf")
+    expect(ember?.variants.map((v) => v.id)).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"])
+    expect(ember?.time?.released).toBeGreaterThan(0)
+
+    const wonder = models.find((m) => m.id === "muse-wonder-1.0") as
+      | (ApiModel & { capabilities?: { tools: boolean; input: string[]; output: string[] }; time?: { released: number } })
+      | undefined
+    expect(wonder?.providerID).toBe("fuelix")
+    expect(wonder?.name).toBe("Muse Wonder")
+    expect(wonder?.limit).toEqual({ context: 1_048_576, output: 131_072 })
+    expect(wonder?.cost[0]).toMatchObject({ input: 4, output: 20 })
+    expect(wonder?.capabilities?.input).toContain("image")
+    expect(wonder?.capabilities?.input).toContain("pdf")
+    // FueliX Vertex AI cap omits `max` (rejected with HTTP 400 on FueliX).
+    expect(wonder?.variants.map((v) => v.id)).toEqual(["minimal", "low", "medium", "high", "xhigh"])
+    expect(wonder?.time?.released).toBeGreaterThan(0)
   })
 
   test("catalog-backed models carry catalog cost and limits", () => {

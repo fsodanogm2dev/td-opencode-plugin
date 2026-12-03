@@ -29,13 +29,12 @@ Use OpenChamber 2.7.0 or later on web or desktop. Mobile and VS Code do not load
 In **Settings → Extensions**, add:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.8.2
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.10.0
 ```
 
-The pinned v0.8.2 release includes guards and requests report, Small Model, session, local-service, and bundled-plugin
-access. OpenChamber loads the plugin and **TD-Plugin extension** from one package. The current source separates guards
-into another extension; its TD-Plugin package requests report access, a local service for model-check requests, and
-**Add a plugin to OpenCode**. The plugin uses its default options.
+The pinned v0.10.0 release requests report access, a local service for model-check requests, and **Add a plugin to
+OpenCode**. OpenChamber loads the plugin and **TD-Plugin extension** from one package. Execution guards live in a
+separate extension, so this package does not request guard permissions. The plugin uses its default options.
 
 Remove an existing manual `td-opencode-plugin` entry from your OpenCode configuration before using the combined install.
 If the status-only folder extension is installed, remove it first. Neither step removes your FueliX credential.

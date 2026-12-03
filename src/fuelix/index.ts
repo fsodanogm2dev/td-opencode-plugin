@@ -19,7 +19,25 @@ import {
 import { createModelHistoryTracker, createStorageModelHistory, type ModelHistoryStore } from "./history.ts"
 import { DiscoveryError, fetchModelIDs, readCachedModels, writeCachedModels, type FetchFn } from "./discovery.ts"
 import { startManualCheckWatcher, type ManualCheckRequest, type ManualCheckSource } from "./manual-check.ts"
-import { buildModelInfo, buildProviderInfo, enrichFromUpstream, type BuiltModel } from "./models.ts"
+import {
+  readCachedModelCards,
+  writeCachedModelCards,
+  type ModelCard,
+  type ModelCardFetcher,
+  type ModelCardTarget,
+} from "./model-cards.ts"
+import {
+  applyModelCard,
+  buildModelInfo,
+  buildProviderInfo,
+  CORE_INCOMPLETE_FIELDS,
+  createUpstreamIndex,
+  enrichFromCatalogSibling,
+  enrichFromUpstream,
+  type BuiltModel,
+  type IncompleteField,
+  type UpstreamIndex,
+} from "./models.ts"
 import { classifyKind, routeModel } from "./rules.ts"
 import {
   createStatusRecorder,
@@ -76,6 +94,16 @@ export interface FuelixDeps {
    * The poll uses `setInterval` and `clearInterval` of these deps, with `source.intervalMs` or 2000 ms.
    */
   readonly manualCheck?: ManualCheckSource
+  /**
+   * Remote fallback fetcher for model cards (`models.dev` + FueliX Model Inventory), called only when a pulled model
+   * still lacks core metadata after both `data/fuelix-models.json` and OpenCode's in-process `editor.list()`.
+   * Without it, no remote fallback runs, so unit tests stay offline. `src/index.ts` injects the default fetcher.
+   */
+  readonly fetchModelCards?: ModelCardFetcher
+  /** Minimum milliseconds between remote model-card fetch retries for the same unresolved model ID. Default 15 minutes. */
+  readonly modelCardRetryMs?: number
+  /** Timeout of each remote model-card fetch, in milliseconds. Default 15000. */
+  readonly modelCardTimeoutMs?: number
 }
 
 /** A discovery result may drop at most this share of the current IDs. */
@@ -338,7 +366,10 @@ export async function setupFuelix(
   }
 
   // 5. Model state. Initial IDs: cache, then listed catalog entries, then the whole catalog.
+  let disposed = false
   const cached = await readCachedModels(ctx.storage)
+  const cachedCards = deps.fetchModelCards ? await readCachedModelCards(ctx.storage) : undefined
+  const fetchedCards: Record<string, ModelCard> = { ...(cachedCards?.cards ?? {}) }
   let ids = initialIDs(catalog, cached?.ids)
   let trusted = cached !== undefined // The list comes from an earlier discovery.
   let plan = planModels(catalog, ids, options.includeNonChatModels)
@@ -356,9 +387,70 @@ export async function setupFuelix(
     }
   }
 
+  // Background remote fallback for models still unresolved after catalog + OpenCode's upstream registry.
+  const cardRetryMs = deps.modelCardRetryMs ?? 15 * 60_000
+  const cardTimeoutMs = deps.modelCardTimeoutMs ?? 15_000
+  const disableModelsDev = /^(?:1|true)$/i.test(env.OPENCODE_DISABLE_MODELS_FETCH?.trim() ?? "")
+  const cardAttemptedAt = new Map<string, number>()
+  let cardsFetching = false
+  let queuedCardTargets: ModelCardTarget[] | undefined
+
+  const scheduleModelCardFetch = (targets: readonly ModelCardTarget[]): void => {
+    const fetcher = deps.fetchModelCards
+    if (disposed || !fetcher || targets.length === 0) return
+    const nowMs = now().getTime()
+    const due: ModelCardTarget[] = []
+    const seen = new Set<string>()
+    for (const target of targets) {
+      if (seen.has(target.modelID)) continue
+      seen.add(target.modelID)
+      const last = cardAttemptedAt.get(target.modelID)
+      if (last !== undefined && nowMs - last < cardRetryMs) continue
+      due.push(target)
+    }
+    if (due.length === 0) return
+    if (cardsFetching) {
+      const merged = new Map<string, ModelCardTarget>((queuedCardTargets ?? []).map((item) => [item.modelID, item]))
+      for (const item of due) merged.set(item.modelID, item)
+      queuedCardTargets = [...merged.values()]
+      return
+    }
+    cardsFetching = true
+    for (const item of due) cardAttemptedAt.set(item.modelID, nowMs)
+    void (async () => {
+      try {
+        const incoming = await fetcher({ targets: due, timeoutMs: cardTimeoutMs, disableModelsDev })
+        if (disposed) return
+        const changedIDs: string[] = []
+        for (const [modelID, card] of Object.entries(incoming)) {
+          if (JSON.stringify(fetchedCards[modelID]) === JSON.stringify(card)) continue
+          fetchedCards[modelID] = card
+          changedIDs.push(modelID)
+        }
+        if (changedIDs.length > 0) {
+          await safely("FueliX model card cache write", log, () => writeCachedModelCards(ctx.storage, fetchedCards, now()))
+          if (!disposed) {
+            log.info("FueliX model cards fetched", { count: changedIDs.length, modelIDs: changedIDs.slice(0, 10).join(",") })
+            await safely("FueliX model card reload", log, () => ctx.provider.reload())
+          }
+        }
+      } catch (error) {
+        log.warn("FueliX model card fetch failed", { error: errorMessage(error) })
+      } finally {
+        cardsFetching = false
+        const next = queuedCardTargets
+        queuedCardTargets = undefined
+        if (next && next.length > 0 && !disposed) scheduleModelCardFetch(next)
+      }
+    })()
+  }
+
   // 6. Providers. The transform is synchronous and reads the captured plan and state.
   registrations.push(
     await ctx.provider.transform((editor) => {
+      let upstreamIndex: UpstreamIndex | undefined
+      let upstreamIndexBuilt = false
+      const unresolvedTargets: ModelCardTarget[] = []
       for (const providerID of FUELIX_PROVIDER_IDS) {
         const built: { id: string; model: BuiltModel }[] = []
         for (const { id, entry } of plan.byProvider[providerID]) {
@@ -367,13 +459,39 @@ export async function setupFuelix(
         }
         // Enrich before `editor.add`. `editor.models.update` would reset the model package to the native one.
         for (const item of built) {
+          if (item.model.incomplete.length === 0) continue
+          let remaining: IncompleteField[] = [...item.model.incomplete]
           try {
-            enrichFromUpstream(editor, providerID, item.id, item.model.info, item.model.incomplete)
+            if (!upstreamIndexBuilt) {
+              upstreamIndex = createUpstreamIndex(editor)
+              upstreamIndexBuilt = true
+            }
+            const fromUpstream = enrichFromUpstream(editor, providerID, item.id, item.model.info, remaining, upstreamIndex)
+            if (fromUpstream.length > 0) remaining = remaining.filter((field) => !fromUpstream.includes(field))
           } catch (error) {
             if (!failedBuilds.has(`enrich:${item.id}`)) {
               failedBuilds.add(`enrich:${item.id}`)
               log.warn("FueliX upstream metadata not applied", { providerID, modelID: item.id, error: errorMessage(error) })
             }
+          }
+          if (remaining.length > 0 && Object.hasOwn(fetchedCards, item.id)) {
+            try {
+              const fromCache = applyModelCard(providerID, item.id, item.model.info, remaining, fetchedCards[item.id])
+              if (fromCache.length > 0) remaining = remaining.filter((field) => !fromCache.includes(field))
+            } catch {
+              // Ignore invalid cached card.
+            }
+          }
+          if (remaining.length > 0) {
+            try {
+              const fromSibling = enrichFromCatalogSibling(catalog, providerID, item.id, item.model.info, remaining)
+              if (fromSibling.length > 0) remaining = remaining.filter((field) => !fromSibling.includes(field))
+            } catch {
+              // Ignore sibling fallback error.
+            }
+          }
+          if (remaining.some((field) => CORE_INCOMPLETE_FIELDS.has(field))) {
+            unresolvedTargets.push({ providerID, modelID: item.id })
           }
         }
         editor.add({
@@ -381,6 +499,7 @@ export async function setupFuelix(
           models: built.map((item) => item.model.info),
         })
       }
+      if (unresolvedTargets.length > 0) scheduleModelCardFetch(unresolvedTargets)
     }),
   )
 
@@ -510,7 +629,6 @@ export async function setupFuelix(
 
   // 8. Background discovery. Each cycle re-resolves the keys, so a later /connect, a rotated key, or a new Keychain
   // item takes effect without a restart. The Keychain read is memoized and retries at most every 5 minutes.
-  let disposed = false
   let running = false
   let needsReload = false // A reload failed. The next cycle retries it.
   // A manual request that arrived during a check. The running check began before it, so it needs its own run.
@@ -698,6 +816,26 @@ export async function setupFuelix(
     ;(interval as { unref?: () => void } | undefined)?.unref?.()
   }
 
+  // 8b. Reload FueliX providers when OpenCode refreshes its built-in models.dev catalog, so newly pulled
+  // models pick up fresh upstream model cards without a restart.
+  const modelsDevAbort = new AbortController()
+  const eventSubscribe = (ctx as { event?: { subscribe?: Plugin.Context["event"]["subscribe"] } }).event?.subscribe
+  if (typeof eventSubscribe === "function") {
+    void (async () => {
+      try {
+        const stream = eventSubscribe.call(ctx.event, { types: ["models-dev.refreshed"], signal: modelsDevAbort.signal })
+        for await (const event of stream) {
+          if (disposed || modelsDevAbort.signal.aborted) break
+          if (event?.type === "models-dev.refreshed") {
+            await safely("FueliX models-dev reload", log, () => ctx.provider.reload())
+          }
+        }
+      } catch {
+        // Stream ended or aborted on cleanup.
+      }
+    })()
+  }
+
   // 9. Manual check requests. They need the status report, which shows the result to the user.
   let stopManualWatcher: (() => void) | undefined
   if (recorder && deps.manualCheck) {
@@ -718,6 +856,7 @@ export async function setupFuelix(
 
   return async () => {
     disposed = true
+    modelsDevAbort.abort()
     stopManualWatcher?.()
     recorder?.close() // Disposal writes no report.
     tracker?.close()

@@ -25,7 +25,7 @@ export function classifyKind(id: string): ModelKind {
 export function routeModel(id: string): FuelixProviderID {
   const value = id.toLowerCase()
   if (classifyKind(value) !== "chat") return "fuelix"
-  if (/^(claude-|cursor-c-|c-(haiku|sonnet|opus)-|fable)/.test(value)) return "fuelix-anthropic"
+  if (/^(claude-|cursor-c-|c-(haiku|sonnet|opus|fable|mythos)-|fable|mythos)/.test(value)) return "fuelix-anthropic"
   if (/^(gpt-|o\d)/.test(value)) return "fuelix-openai"
   return "fuelix"
 }
