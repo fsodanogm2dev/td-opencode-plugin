@@ -41,6 +41,8 @@ export interface JevPointRuntime {
   writeLog(sessionID: string, callID: string, content: string): Promise<string>
   /** Variant IDs of a model, or `undefined` when unknown. Never throws. */
   modelVariants(model: ModelRef, signal?: AbortSignal): Promise<readonly string[] | undefined>
+  /** Live, unambiguous model and agent settings for reasoning enforcement. Never resolves credentials. */
+  reasoningTarget?(model: ModelRef, agent: string, signal: AbortSignal): Promise<ReasoningTarget | undefined>
   /** Background tasks that dispose cancels. */
   readonly tasks: TaskTracker
 }
@@ -127,23 +129,23 @@ export function createTaskTracker(limit: number): TaskTracker {
 }
 
 /** The text of the latest user message and a key that names it. `undefined` when it has no text. */
-export function latestUserRequest(messages: unknown): { readonly key: string; readonly text: string } | undefined {
+export function latestUserRequest(messages: unknown): { readonly key: string; readonly text: string; readonly textParts: readonly string[] } | undefined {
   if (!Array.isArray(messages)) return undefined
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index] as { id?: unknown; role?: unknown; content?: unknown } | null
     if (!message || message.role !== "user") continue
     const content = message.content
     const parts: unknown[] = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : []
-    const text = parts
+    const textParts = parts
       .map((part) => {
         const candidate = part as { type?: unknown; text?: unknown } | null
         return candidate?.type === "text" && typeof candidate.text === "string" ? candidate.text : ""
       })
       .filter((value) => value !== "")
-      .join("\n")
+    const text = textParts.join("\n")
     if (text.trim() === "") return undefined
     const key = typeof message.id === "string" && message.id !== "" ? `id:${message.id}` : `fp:${createHash("sha256").update(text).digest("hex").slice(0, 24)}`
-    return { key, text }
+    return { key, text, textParts }
   }
   return undefined
 }
@@ -159,7 +161,15 @@ export interface ModelListEntry {
   readonly id: string
   readonly modelID?: string
   readonly providerID: string
-  readonly variants: ReadonlyArray<{ readonly id: string }>
+  readonly settings?: unknown
+  readonly body?: unknown
+  readonly variants: ReadonlyArray<{ readonly id: string; readonly settings?: unknown; readonly body?: unknown; readonly headers?: unknown }>
+}
+
+export interface ReasoningTarget {
+  readonly model: ModelListEntry
+  readonly agent: { readonly id: string; readonly model?: unknown; readonly request: unknown }
+  readonly provider: { readonly id: string; readonly settings?: unknown; readonly body?: unknown }
 }
 
 export interface JevRuntimeInput {
@@ -169,6 +179,7 @@ export interface JevRuntimeInput {
   /** Absent when the private store is unavailable. `writeLog` then rejects. */
   readonly artifacts?: Pick<JevArtifacts, "writeLog">
   readonly listModels?: () => Promise<readonly ModelListEntry[]>
+  readonly reasoningTarget?: (model: ModelRef, agent: string) => Promise<ReasoningTarget | undefined>
   readonly log: Logger
   readonly now?: () => number
   /** Limit of background tasks that run at once. Default 8. */
@@ -179,13 +190,17 @@ const MODEL_LIST_TIMEOUT_MS = 2000
 /** Longest wait for a key resolution. The Keychain lookup alone has a 3 s limit. */
 export const SECRETS_TIMEOUT_MS = 4000
 
+export class JevDeadlineError extends Error {
+  constructor(readonly code: "timeout" | "aborted") { super(code) }
+}
+
 /**
  * Runs `start` and rejects at the deadline or when `signal` aborts, whichever comes first. The timer and the abort
  * listener are removed when the race settles, not when `start` settles, so a hung promise holds nothing. With a
  * signal that is already aborted, `start` does not run. A late result of `start` is dropped.
  */
 export function withDeadline<T>(start: () => Promise<T>, ms: number, signal: AbortSignal | undefined): Promise<T> {
-  if (signal?.aborted) return Promise.reject(new Error("aborted"))
+  if (signal?.aborted) return Promise.reject(new JevDeadlineError("aborted"))
   return new Promise<T>((resolve, reject) => {
     let done = false
     const finish = (settle: () => void): void => {
@@ -195,8 +210,8 @@ export function withDeadline<T>(start: () => Promise<T>, ms: number, signal: Abo
       signal?.removeEventListener("abort", onAbort)
       settle()
     }
-    const timer = setTimeout(() => finish(() => reject(new Error("timeout"))), ms)
-    const onAbort = (): void => finish(() => reject(new Error("aborted")))
+    const timer = setTimeout(() => finish(() => reject(new JevDeadlineError("timeout"))), ms)
+    const onAbort = (): void => finish(() => reject(new JevDeadlineError("aborted")))
     signal?.addEventListener("abort", onAbort, { once: true })
     try {
       start().then(
@@ -276,6 +291,11 @@ export function createJevRuntime(input: JevRuntimeInput): JevRuntime {
       } catch {
         return undefined
       }
+    },
+    async reasoningTarget(model, agent, signal) {
+      const lookup = input.reasoningTarget
+      if (!lookup || disposed) return undefined
+      return withDeadline(() => lookup(model, agent), MODEL_LIST_TIMEOUT_MS, AbortSignal.any([lifecycle.signal, signal]))
     },
     async dispose() {
       if (disposed) return

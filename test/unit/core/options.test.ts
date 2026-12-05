@@ -128,8 +128,8 @@ describe("parseOptions", () => {
     test("parses options.jev and adds its warnings", () => {
       const parsed = parseOptions({ jev: { enabled: true, points: { skillPruning: { mode: "enforce" } } } }, {})
       expect(parsed.jev.enabled).toBe(true)
-      expect(parsed.jev.points.skillPruning.mode).toBe("shadow")
-      expect(parsed.warnings.length).toBe(1)
+      expect(parsed.jev.points.skillPruning.mode).toBe("enforce")
+      expect(parsed.warnings).toEqual([])
       expect(parseOptions({ jev: "nope" }, {}).warnings).toEqual(["options.jev must be an object; using defaults"])
     })
   })

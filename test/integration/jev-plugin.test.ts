@@ -28,6 +28,7 @@ import {
   FIXTURE_SKILL,
   JEV_MODEL,
   drivePrompt,
+  extraFixtureSkillId,
   filesContaining,
   jevDataFiles,
   listFiles,
@@ -738,6 +739,107 @@ describe("Jev shadow points", () => {
     expect(agent(run.stack)).toEqual(base.agent)
     expect(title(run.stack)).toEqual(base.title)
   }, 240_000)
+})
+
+describe("Jev skill enforcement", () => {
+  const prompt = "Follow the attached review guidance, then say hello."
+  const fixtureInstructions = "Keep JE_V_POLICY_MARKER.\n<available_skills><skill><name>policy-fixture</name><description>Policy example.</description></skill></available_skills>\n"
+  const OFF = { mode: "off" } as const
+  const extraFixtureSkills = 78 // Combined with the fixture skill and two built-ins, this exercises 81 entries.
+  const selectedFromTail = extraFixtureSkillId(extraFixtureSkills - 1)
+  const skillPoints = (timeoutMs: number) => ({
+    safetyPreCheck: OFF,
+    testCompression: OFF,
+    skillPruning: { mode: "enforce", maxSkills: 1, timeoutMs },
+    reasoningBudget: OFF,
+  })
+  const skillMock: JevStackInput["jevMock"] = {
+    behavior: () => ({ kind: "answer", delayMs: 150 }),
+    answer: ({ question }) => ({ type: "noul", noul: question.instructions.includes(`"${selectedFromTail}"`) ? 0.95 : 0.05 }),
+  }
+  const wire = (stack: JevStack) => stack.gateway.agentRequests()[0]!
+  const wireSystem = (stack: JevStack): string => {
+    const messages: { role: string; content: string }[] = wire(stack).body.messages
+    return messages.filter(({ role }) => role === "system").map(({ content }) => content).join("\n")
+  }
+  const run = (stack: JevStack) => drivePrompt({ stack, prompt, skills: [{ id: FIXTURE_SKILL.id }], steps: [{ text: "hello" }] })
+  const fixture = { fixtureSkills: true, fixtureInstructions }
+
+  test("awaits classification, prunes on the wire, preserves attached skills and policy, and reports measured savings", async () => {
+    const control = await start({ ...fixture, extraFixtureSkills, jev: false })
+    await run(control)
+    const stack = await start({ ...fixture, extraFixtureSkills, points: skillPoints(800), jevMock: skillMock })
+    await run(stack)
+
+    const before = wireSystem(control)
+    const after = wireSystem(stack)
+    expect(before).toContain("<id>report</id>")
+    expect(after).not.toContain("<id>report</id>")
+    expect(after).toContain(`<id>${selectedFromTail}</id>`)
+    expect(after).toContain(`<id>${FIXTURE_SKILL.id}</id>`)
+    for (const text of [before, after]) {
+      expect(text).toContain("JE_V_POLICY_MARKER")
+      expect(text).toContain("<name>policy-fixture</name><description>Policy example.</description>")
+    }
+    expect(requestText(wire(stack))).toContain(FIXTURE_SKILL.body.trim().split("\n").at(-1)!)
+    const calls = stack.jev.requests.filter(isSkillRequest)
+    expect(calls.map((call) => questionIds(call).length).sort((a, b) => a - b)).toEqual([1, 16, 16, 16, 16, 16])
+    expect(new Set(calls.flatMap(questionIds)).size).toBe(81)
+    for (const call of calls) {
+      expect(call.body.state.request).toBe(prompt)
+      expect(JSON.stringify(call.body)).not.toContain("JE_V_POLICY_MARKER")
+    }
+    expect(stack.gateway.titleRequests().map(normalizeRequest)).toEqual(control.gateway.titleRequests().map(normalizeRequest))
+
+    const row = await waitFor(async () => readTelemetry(stack.server).find((item) => item.point === "skillPruning"), 10_000, "skill telemetry")
+    const catalog = (text: string) => [...text.matchAll(/<available_skills>[\s\S]*?<\/available_skills>/g)]
+      .map((match) => match[0]).find((block) => block.includes(`<id>${FIXTURE_SKILL.id}</id>`))!
+    const removed = catalog(before).length - catalog(after).length
+    expect(removed).toBeGreaterThan(0)
+    expect(row).toMatchObject({ mode: "enforce", applied: true, estimatedSavedTokens: Math.round(removed / 4), score: 2 })
+    expect(row.inputChars - row.outputChars).toBe(removed)
+  }, 180_000)
+
+  test("a slow final batch leaves the full catalogue on the wire and records no savings", async () => {
+    const control = await start({ ...fixture, extraFixtureSkills, jev: false })
+    await run(control)
+    const stack = await start({
+      ...fixture, extraFixtureSkills, points: skillPoints(500),
+      jevMock: { ...skillMock, behavior: (request) => ({ kind: "answer", delayMs: questionIds(request).includes("s80") ? 400 : 200 }) },
+    })
+    await run(stack)
+    expect(stack.jev.requests.filter(isSkillRequest)).toHaveLength(6)
+    expect(normalizeRequest(wire(stack))).toEqual(normalizeRequest(wire(control)))
+    const row = await waitFor(async () => readTelemetry(stack.server).find((item) => item.point === "skillPruning"), 10_000, "skill telemetry")
+    expect(row).toMatchObject({ mode: "enforce", applied: false, errorCode: "timeout" })
+    expect(row.estimatedSavedTokens).toBeUndefined()
+  }, 180_000)
+
+  test("a 257-entry catalogue reaches the model intact without a classifier call", async () => {
+    const extraFixtureSkills = 254
+    const stack = await start({ ...fixture, extraFixtureSkills, points: skillPoints(800), jevMock: skillMock })
+    await run(stack)
+    const system = wireSystem(stack)
+    expect((system.match(/<id>/g) ?? []).length).toBe(257)
+    expect(system).toContain(`<id>${extraFixtureSkillId(extraFixtureSkills - 1)}</id>`)
+    expect(stack.jev.requests).toEqual([])
+    const row = await waitFor(async () => readTelemetry(stack.server).find((item) => item.point === "skillPruning"), 10_000, "skill telemetry")
+    expect(row).toMatchObject({ mode: "enforce", applied: false, errorCode: "catalog-too-large" })
+    expect(Object.keys(row).sort()).toEqual(["applied", "errorCode", "mode", "point", "session", "time"])
+  }, 180_000)
+
+  test("valid all-low scores remove every optional entry while preserving project policy", async () => {
+    const stack = await start({ ...fixture, points: skillPoints(800), jevMock: { answer: () => ({ type: "noul", noul: 0.05 }) } })
+    await drivePrompt({ stack, prompt: "Say hello exactly once.", steps: [{ text: "hello" }] })
+    const system = wireSystem(stack)
+    expect(system).toMatch(/<available_skills>\s*<\/available_skills>/)
+    expect(system).not.toContain(`<id>${FIXTURE_SKILL.id}</id>`)
+    expect(system).toContain(fixtureInstructions.trim())
+    const row = await waitFor(async () => readTelemetry(stack.server).find((item) => item.point === "skillPruning"), 10_000, "skill telemetry")
+    expect(row).toMatchObject({ mode: "enforce", applied: true, score: 0 })
+    expect(row.inputChars).toBeGreaterThan(row.outputChars)
+    expect(row.estimatedSavedTokens).toBe(Math.round((row.inputChars - row.outputChars) / 4))
+  }, 180_000)
 })
 
 // ---------------------------------------------------------------------------------------------------------------------

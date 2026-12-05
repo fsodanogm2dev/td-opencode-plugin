@@ -23,6 +23,9 @@
         padding: 14px 14px 16px;
         max-width: 640px;
       }
+      #root [hidden] { display: none; }
+      #panel-setup, #panel-jev { display: flex; flex: 1; flex-direction: column; gap: 14px; min-width: 0; }
+      [role="tabpanel"]:focus-visible { outline: 2px solid var(--oc-focus, currentColor); outline-offset: 3px; border-radius: 3px; }
       p, h1, h2, h3, dl, dd, ul { margin: 0; padding: 0; }
       .sr-only {
         position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -170,6 +173,27 @@
       .headline[data-tone="info"] .dot { background: var(--oc-info, var(--oc-primary, gray)); }
       .dot.pulse { animation: td-pulse 1.2s ease-in-out infinite; }
       @keyframes td-pulse { 50% { opacity: .35; transform: translateY(-1px) scale(.8); } }
+
+      /* Jev: one total, then its two sources. Keep the scope separate from the numbers. */
+      .jev-header, .jev-scope { display: grid; gap: 4px; }
+      .jev-heading { font-size: 17px; font-weight: 650; }
+      .jev-summary { border-top: 2px solid var(--oc-primary, currentColor); gap: 4px; }
+      .jev-metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+      .jev-total {
+        font-family: var(--oc-mono, monospace); font-size: clamp(19px, 6.5vw, 33px);
+        font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2;
+        letter-spacing: -.055em; overflow-wrap: anywhere; color: var(--oc-primary-text, inherit);
+      }
+      .jev-unit { font-weight: 600; }
+      .jev-detail { display: grid; margin-top: 6px; }
+      .jev-row {
+        display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 8px;
+        border-top: 1px solid var(--oc-border, rgba(127,127,127,.25)); padding-block: 7px;
+      }
+      .jev-row:last-child { padding-bottom: 0; }
+      .jev-value { font-family: var(--oc-mono, monospace); font-variant-numeric: tabular-nums; text-align: end; }
+      .jev-notice { padding-inline-start: 9px; border-inline-start: 2px solid var(--oc-border, gray); }
+      .jev-notice[data-tone="warning"] { border-inline-start-color: var(--oc-warning, orange); color: var(--oc-warning-text, inherit); }
 
       @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>

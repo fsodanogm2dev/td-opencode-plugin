@@ -8,6 +8,8 @@ export type ErrorCode =
   | "INVALID_JSON"
   | "INVALID_REQUEST"
   | "MODEL_CHECK_REQUEST_FAILED"
+  | "JEV_DATA_LOCATION_UNSUPPORTED"
+  | "JEV_READ_FAILED"
   | "INTERNAL_ERROR"
 
 const MESSAGES: Record<ErrorCode, string> = {
@@ -18,6 +20,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   INVALID_JSON: "The request body is not valid JSON.",
   INVALID_REQUEST: "The request is not valid.",
   MODEL_CHECK_REQUEST_FAILED: "The model check request could not be written.",
+  JEV_DATA_LOCATION_UNSUPPORTED: "The default private Jev data location is not available on this host.",
+  JEV_READ_FAILED: "The Jev savings could not be read.",
   INTERNAL_ERROR: "The service failed unexpectedly.",
 }
 
@@ -29,6 +33,8 @@ const STATUS: Record<ErrorCode, number> = {
   INVALID_JSON: 400,
   INVALID_REQUEST: 400,
   MODEL_CHECK_REQUEST_FAILED: 500,
+  JEV_DATA_LOCATION_UNSUPPORTED: 422,
+  JEV_READ_FAILED: 503,
   INTERNAL_ERROR: 503,
 }
 

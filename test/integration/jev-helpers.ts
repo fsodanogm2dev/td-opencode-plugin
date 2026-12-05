@@ -101,7 +101,7 @@ export interface JevRecordedRequest {
 }
 
 export type JevBehavior =
-  | { readonly kind: "answer" }
+  | { readonly kind: "answer"; readonly delayMs?: number }
   | { readonly kind: "http"; readonly status: number }
   | { readonly kind: "malformed" }
   | { readonly kind: "hang" }
@@ -163,6 +163,7 @@ export function startMockJev(input: MockJevInput = {}): MockJev {
         await sleep(20_000)
         return new Response("late", { status: 504 })
       }
+      if (chosen.delayMs !== undefined) await sleep(chosen.delayMs)
       const answers: Record<string, unknown> = {}
       for (const [name, question] of Object.entries<any>(body?.questions ?? {})) {
         answers[name] = (answer ?? defaultAnswer)({ name, question, request: recorded })
@@ -238,6 +239,10 @@ export interface JevStackInput {
    * Default false. Never writes under the repository.
    */
   fixtureSkills?: boolean
+  /** Additional synthetic skill descriptions for testing a large catalogue. */
+  extraFixtureSkills?: number
+  /** Writes the given instructions to AGENTS.md in the isolated project before its first location request. */
+  fixtureInstructions?: string
 }
 
 export const FIXTURE_SKILL = {
@@ -247,12 +252,14 @@ export const FIXTURE_SKILL = {
   body: "# Jev fixture review\n\nThis skill exists only for the isolated Jev integration test.\n",
 } as const
 
-async function writeFixtureSkills(projectDir: string): Promise<void> {
-  const dir = join(projectDir, ".agents", "skills", FIXTURE_SKILL.id)
+export const extraFixtureSkillId = (index: number): string => `jev-padding-${String(index).padStart(3, "0")}`
+
+async function writeFixtureSkill(projectDir: string, skill: { id: string; description: string; body: string }): Promise<void> {
+  const dir = join(projectDir, ".agents", "skills", skill.id)
   await mkdir(dir, { recursive: true })
   await writeFile(
     join(dir, "SKILL.md"),
-    `---\nname: ${FIXTURE_SKILL.id}\ndescription: ${FIXTURE_SKILL.description}\n---\n\n${FIXTURE_SKILL.body}`,
+    `---\nname: ${skill.id}\ndescription: ${skill.description}\n---\n\n${skill.body}`,
   )
 }
 
@@ -306,7 +313,11 @@ export async function startJevStack(input: JevStackInput = {}): Promise<JevStack
     throw error
   }
   // The first location request boots the project. Write the skill before it, so the scanner finds it.
-  if (input.fixtureSkills) await writeFixtureSkills(server.dirs.project)
+  if (input.fixtureSkills) await writeFixtureSkill(server.dirs.project, FIXTURE_SKILL)
+  for (let index = 0; index < (input.extraFixtureSkills ?? 0); index++) {
+    await writeFixtureSkill(server.dirs.project, { id: extraFixtureSkillId(index), description: "Synthetic catalogue entry for testing.", body: "# Synthetic skill\n" })
+  }
+  if (input.fixtureInstructions !== undefined) await writeFile(join(server.dirs.project, "AGENTS.md"), input.fixtureInstructions)
   await waitFor(
     async () => {
       const response = await server.api<{ data: { providerID: string; id: string }[] }>("GET", "/api/model")
@@ -365,6 +376,7 @@ export interface DriveResult {
 export interface DriveInput {
   stack: JevStack
   prompt: string
+  skills?: readonly { readonly id: string }[]
   steps: readonly ScriptStep[]
   /** Controls each pending permission request. Default: reject. Never approve a destructive command in a test. */
   decide?: (request: PermissionRequest, index: number) => PermissionDecision
@@ -396,7 +408,7 @@ export async function drivePrompt(input: DriveInput): Promise<DriveResult> {
   stack.gateway.script(input.steps)
   const sessionID = input.sessionID ?? (await createSession(stack))
 
-  const sent = await server.api("POST", `/api/session/${sessionID}/prompt`, { text: input.prompt })
+  const sent = await server.api("POST", `/api/session/${sessionID}/prompt`, { text: input.prompt, ...(input.skills ? { skills: input.skills } : {}) })
   if (sent.status !== 200) throw new Error(`prompt failed: HTTP ${sent.status} ${JSON.stringify(sent.json)}`)
 
   const permissions: PermissionRequest[] = []

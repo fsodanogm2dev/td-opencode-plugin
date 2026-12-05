@@ -4,13 +4,17 @@
  * It reads that location's saved plugin report. It never writes files. Only when the user selects
  * Check models now, it sends one `POST /model-check` to this extension's service and then reads the
  * saved report again until the plugin answers. It never checks on open, on a timer, or on a poll;
- * the plugin's own automatic check is unchanged. It never sends prompts or changes sessions.
+ * the plugin's own automatic check is unchanged. The Jev tab reads an aggregate only while visible.
+ * The panel never sends prompts or changes sessions.
  */
 import { connectHost, type HostClient } from "@openchamber/sdk"
 import { applyHostReady } from "@openchamber/sdk/ui"
 
 import { createController, type CheckRequester, type Controller, type Timers } from "./controller.ts"
+import { createJevView } from "./jev-view.ts"
+import { createJevPoller, observePanel, requestJevSummary, type ObservePanel } from "./jev.ts"
 import { createCheckRequester } from "./model-check.ts"
+import { mountStatusTabs, type StatusTab } from "./tabs.ts"
 import { createView, type View } from "./view.ts"
 
 /** How often the panel reads the report again while it is open and visible. */
@@ -32,6 +36,9 @@ export type StartOptions = {
   checkPollMs?: number
   checkTimeoutMs?: number
   timers?: Timers
+  /** Test seams for the visibility gate and poll clock. */
+  observePanel?: ObservePanel
+  jevTimers?: Timers
 }
 
 export type Panel = {
@@ -45,14 +52,20 @@ export const startPanel = (options: StartOptions): Panel => {
   const doc = win.document
   let locale = "en"
   let disposed = false
+  let ready = false
+  let activeTab: StatusTab = "setup"
+  let panelVisible = false
+  const visible = () => doc.visibilityState !== "hidden"
 
   // `controller` is assigned right below; the view only calls back on a click.
   let controller: Controller
   const embedded = win.parent !== win
   const host = options.host ?? connectHost()
   const requestCheck = options.requestCheck ?? createCheckRequester({ serviceRequest: (request) => host.serviceRequest(request) })
+  const setupPanel = doc.createElement("div")
+  const jevPanel = doc.createElement("div")
   const view = createView({
-    root: options.root,
+    root: setupPanel,
     onReload: () => controller.reload(),
     onCheck: () => controller.checkNow(),
     locale: () => locale,
@@ -69,14 +82,35 @@ export const startPanel = (options: StartOptions): Panel => {
     ...(options.now ? { now: options.now } : {}),
   })
   view.render(controller.state(), "host")
+  const jevView = createJevView(jevPanel, () => locale)
+  const jev = createJevPoller({
+    request: () => requestJevSummary(host),
+    render: jevView.render,
+    timers: options.jevTimers ?? {
+      setTimeout: (run, ms) => win.setTimeout(run, ms),
+      clearTimeout: (handle) => win.clearTimeout(handle as number),
+    },
+  })
+  const syncJev = () => jev.setActive(ready && activeTab === "jev" && panelVisible && visible())
+  const tabs = mountStatusTabs(options.root, { setup: setupPanel, jev: jevPanel }, (next) => {
+    activeTab = next
+    syncJev()
+  })
+  const stopVisibility = (options.observePanel ?? observePanel)(options.root, (next) => {
+    panelVisible = next
+    syncJev()
+  })
 
-  let ready = false
   const connectTimer = win.setTimeout(() => {
-    if (!ready && !disposed) controller.noHost(embedded ? "no-answer" : "not-embedded")
+    if (!ready && !disposed) {
+      controller.noHost(embedded ? "no-answer" : "not-embedded")
+      jev.noHost()
+    }
   }, options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS)
   if (!embedded && !options.host) {
     win.clearTimeout(connectTimer)
     controller.noHost("not-embedded")
+    jev.noHost()
   }
 
   const stopReady = host.onReady((ctx) => {
@@ -86,13 +120,13 @@ export const startPanel = (options: StartOptions): Panel => {
     win.clearTimeout(connectTimer)
     // `onDirectory` also fires for each snapshot; the controller ignores a repeat.
     controller.setDirectory(ctx.directory)
+    syncJev()
   })
   const stopDirectory = host.onDirectory((next) => {
     if (!ready) return
     controller.setDirectory(next)
   })
 
-  const visible = () => doc.visibilityState !== "hidden"
   const poll = win.setInterval(() => {
     if (!visible() || !ready) return
     controller.reload({ quiet: true })
@@ -100,6 +134,7 @@ export const startPanel = (options: StartOptions): Panel => {
   }, options.pollMs ?? POLL_MS)
 
   const onVisibility = () => {
+    syncJev()
     if (visible() && ready) {
       controller.reload({ quiet: true })
       view.tick()
@@ -113,10 +148,13 @@ export const startPanel = (options: StartOptions): Panel => {
     win.clearTimeout(connectTimer)
     win.clearInterval(poll)
     doc.removeEventListener("visibilitychange", onVisibility)
+    win.removeEventListener("pagehide", dispose)
+    stopVisibility()
     stopReady()
     stopDirectory()
     controller.dispose()
-    // The view stays on screen as it is; only the controller stops.
+    jev.dispose()
+    tabs.dispose()
     host.dispose()
   }
   win.addEventListener("pagehide", dispose, { once: true })

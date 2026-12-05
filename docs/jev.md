@@ -12,7 +12,8 @@ organization's data policy before enabling it on company projects.
 The combined OpenChamber package uses default options, so Jev remains disabled there. To enable Jev with custom
 options, use the standalone plugin and the extension-only folder described in
 [the installation guide](../README.md#standalone-opencode-plugin). Do not load the bundled and standalone plugin
-at the same time. The status panel reports FueliX; Jev observations remain in its separate telemetry file.
+at the same time. The status panel reports FueliX. Its **Jev** tab shows estimated token savings from applied Jev
+enforce decisions, and Jev observations remain in the plugin's separate telemetry file.
 
 ### Use a TypeSafe key
 
@@ -27,7 +28,7 @@ Add `jev` to the options of your existing plugin entry, as in this example:
 
 ```jsonc
 {
-  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.10.0",
+  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.11.0",
   "options": {
     "jev": { "enabled": true, "model": "jev-1.14.0" }
   }
@@ -113,14 +114,56 @@ The log preserves the output OpenCode supplied to the hook. OpenCode may already
 cannot recover omitted text. Output above 4,194,304 characters (`MAX_REDACT_CHARS` in `src/jev/redact.ts`) is not
 written or compressed.
 
-### Skills and reasoning
+### Skill pruning
 
-These points support `off` and `shadow` only. Shadow mode records suggested skill selections and reasoning levels
-without editing instructions, history, tools, or model options. It preserves the prompt sent to the primary model.
-An `enforce` setting produces a warning and becomes `shadow`.
+`skillPruning` supports `off`, `shadow`, and `enforce`.
 
-Skill observations require a catalogue larger than `maxSkills`. Reasoning observations skip models without
-reasoning variants and sessions with an explicitly selected non-default variant.
+`shadow` records the skills the request appears to need. It does not change instructions, history, tools, or model
+options, and it preserves the prompt sent to the primary model. Every token figure it records is hypothetical: no
+text was removed. Shadow reads up to 64 catalogue entries; a larger catalogue records a `catalog-too-large` diagnostic
+and no estimate, rather than estimating savings from part of the list.
+
+`enforce` waits for one decision, then removes unneeded entries from OpenCode's trusted skill catalogue. It changes
+only that catalogue block in the system text. The plugin keeps every skill the request names with `@skill-id` or as a
+literal name, and every skill OpenCode already attached to the request. Of the remaining skills it keeps up to
+`maxSkills` whose probability of relevance is at least 0.5, highest first. The default `maxSkills` is 3.
+
+One shared `timeoutMs` (default 2500ms) covers the whole decision. If a batch fails, times out, or the catalogue is
+not trusted, the plugin leaves the request unchanged (fail-open). The catalogue is trusted only when it comes from the
+complete `core/skill-guidance` instruction source and parses without ambiguity. Enforcement accepts at most 256
+entries, 16 questions per call, up to four calls in flight, and at most 400,000 characters of catalogue text. A
+catalogue above those limits is left unchanged and records a `catalog-too-large` diagnostic without sending a request.
+
+### Reasoning budget
+
+`reasoningBudget` supports `off`, `shadow`, and `enforce`.
+
+`shadow` records the suggested reasoning level without editing model options. It preserves the prompt sent to the
+primary model. Enforcement uses a FueliX semantic effort option only on supported models. Local tests check the request
+formats; they do not verify live gateway acceptance.
+
+`enforce` asks Jev to score how much reasoning the turn needs once, then sets the matching effort variant on the
+request. It changes only that one setting. It does not edit instructions, history, tools, or messages. The score is
+sticky: after the first applied choice, the plugin keeps that effort for later requests on the same model in the
+session, including tool calls and later turns, and does not score each turn again. A model change, or an explicit
+selection that wins, clears the reuse.
+
+Existing choices win. The plugin does not override a named variant (`high`, not `default`), an agent-level reasoning
+setting, an earlier hook's override, a provider-level setting, or options the request already carries. It acts only on
+supported model routes: `fuelix-openai` and `fuelix-anthropic` chat models, and on `fuelix` only
+`gemini-4-neon` and `gemini-4-hydrogen`. It skips `gpt-5-chat` and `gpt-5.2-chat`, and any route whose effort variants
+(`low`, `medium`, `high`, `max`) are not present and unambiguous, or whose provider, agent, or request settings carry a
+reasoning option. On an Anthropic model with adaptive thinking, the first request that scores as trivial (level 0) is
+left unchanged, so enforcement does not turn thinking on for it; the same session can enforce on a later, more
+demanding turn.
+
+One shared `timeoutMs` (default 800ms) covers key resolution and the decision. If the key, the decision, or the model
+lookup fails or times out, the plugin leaves the request unchanged and does not lock the session, so a later turn can
+decide again.
+
+Skill observations in either mode require a catalogue larger than `maxSkills`. In `shadow`, reasoning observations
+skip models without reasoning variants and sessions with an explicitly selected non-default variant; `enforce` uses
+the stricter model support rules above.
 
 Category routing and context garbage collection are not included. OpenCode V2 has no subagent category argument;
 its normal compaction handles long histories.
@@ -144,15 +187,15 @@ its normal compaction handles long histories.
       "failClosed": true
     },
     "testCompression": { "mode": "enforce", "timeoutMs": 2500, "maxRawLength": 1200 },
-    "skillPruning": { "mode": "off", "timeoutMs": 800, "maxSkills": 3 },
+    "skillPruning": { "mode": "off", "timeoutMs": 2500, "maxSkills": 3 },
     "reasoningBudget": { "mode": "off", "timeoutMs": 800 }
   }
 }
 ```
 
-`off` skips a point. `shadow` evaluates without modifying behavior. `enforce` applies safety and compression
-decisions. An invalid `credentials` value disables Jev. Other invalid options fall back to defaults. Warnings do
-not repeat invalid values.
+`off` skips a point. `shadow` evaluates without modifying behavior. `enforce` applies safety, compression, skill
+pruning, and reasoning decisions. An invalid `credentials` value disables Jev. Other invalid options fall back to
+defaults. Warnings do not repeat invalid values.
 
 With `credentials: "typesafe"`, `baseURL` defaults to the TELUS TypeSafe gateway
 (`https://typesafe-gateway.k8smos.telus.gizmos.run`). You can also set
@@ -168,9 +211,11 @@ The default model is pinned to `jev-1.14.0`. You can explicitly select another v
 
 ## Data and credentials
 
-Safety sends bounded command text. Compression sends bounded failure excerpts. Shadow points send the latest user
-request; skill observations also send skill IDs and descriptions. The plugin redacts recognized secret formats
-and the active Jev key before transmission. It does not send the whole repository or transcript.
+Safety sends bounded command text. Compression sends bounded failure excerpts. Skill pruning in either mode sends the
+latest user request and the skill IDs and descriptions. Reasoning in either mode sends the latest user request;
+enforcement excludes attached skill content from that text. Redaction runs on the whole request and every description
+before the size caps. The plugin redacts recognized secret formats and the active Jev key before transmission. It does
+not send the whole repository or transcript.
 
 TypeSafe says it does not train Jev on customer requests or responses. Zero data retention is available to enterprise
 customers; enabling this plugin does not establish that your account has it. See
@@ -193,8 +238,12 @@ prompt, or test-output text. Selected skill IDs are stored as hashes. Its two fi
 Plugin-owned logs and temporary remnants older than seven days are eligible for cleanup. Logs have time-based
 retention, not a total disk-size limit. OpenCode's own stored history follows OpenCode's retention policy.
 
-The compression summary estimates tokens saved from the difference in character counts. The estimate does not
-measure billed tokens or account for prompt-cache costs.
+The compression summary and the extension's Jev tab estimate tokens saved from the difference in character counts.
+The estimate does not measure billed tokens or account for prompt-cache costs. The Jev tab adds the estimates of
+applied enforced test compressions and skill prunings from the two retained telemetry files on the default host data
+location. It is not a lifetime total, and it excludes other hosts and custom OpenCode data directories. Reasoning
+enforcement does not produce a savings estimate: reasoning telemetry has no character difference, so Jev makes no
+measured or billed reasoning savings claim.
 
 ## Migrate from the standalone Jev plugin
 

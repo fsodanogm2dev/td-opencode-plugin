@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.0 (beta), 2026-12-04
+
+### Added
+
+- Jev can enforce skill pruning. In `enforce` mode, the plugin removes skills that the request does not need from
+  OpenCode's skill catalogue. It keeps every named, attached, and up to `maxSkills` relevant skill, and leaves the
+  request unchanged when a decision fails. See [Skill pruning](docs/jev.md#skill-pruning).
+- Jev can enforce a reasoning budget on supported models. In `enforce` mode, the plugin scores the turn once and sets
+  the matching reasoning effort, then keeps that effort for later requests on the same model in the session. It acts
+  on `fuelix-openai` and `fuelix-anthropic` chat models, and on `fuelix` only `gemini-4-neon` and `gemini-4-hydrogen`.
+  Explicit model, agent, provider, hook, or request choices win. Reasoning enforcement produces no token-savings
+  estimate. See [Reasoning budget](docs/jev.md#reasoning-budget).
+- The TD-Plugin extension adds a **Jev** tab with estimated token savings from applied enforced test compression and
+  skill pruning. The figures come from character differences, not billed tokens. Reasoning enforcement is excluded
+  because it has no character difference to measure.
+
 ## 0.10.0 (beta), 2026-12-03
 
 ### Added

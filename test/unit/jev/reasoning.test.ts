@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { createReasoningHandler, levelOf, pickVariant } from "../../../src/jev/points/reasoning.ts"
-import { createTaskTracker, type JevDecideRequest, type JevPointRuntime } from "../../../src/jev/runtime.ts"
+import { hasReasoningOverride, safeEfforts } from "../../../src/jev/points/reasoning-settings.ts"
+import { createTaskTracker, JevDeadlineError, type JevDecideRequest, type JevPointRuntime, type ModelListEntry, type ModelRef, type ReasoningTarget } from "../../../src/jev/runtime.ts"
+import type { ReasoningBudgetOptions } from "../../../src/jev/options.ts"
 import type { JevTelemetryEvent } from "../../../src/jev/telemetry.ts"
 import type { JevOutcome } from "../../../src/jev/types.ts"
 
-const options = (extra: Record<string, unknown> = {}) => ({ mode: "shadow" as const, timeoutMs: 800, ...extra })
+const options = (extra: Partial<ReasoningBudgetOptions> = {}): ReasoningBudgetOptions => ({ mode: "shadow", timeoutMs: 800, ...extra })
 
 const scored = (score: number): JevOutcome => ({
   ok: true,
@@ -50,6 +52,23 @@ const contextEvent = (text: string, extra: Record<string, unknown> = {}, id: str
   system: [{ type: "text", text: "system" }],
   messages: [{ ...(id === null ? {} : { id }), role: "user", content: [{ type: "text", text }] }],
 })
+
+const enforce = (timeoutMs = 800) => options({ mode: "enforce", timeoutMs })
+const eventFor = (text = "Fix the retry", id = "msg_1", model = { providerID: "fuelix", id: "gemini-4-neon", variant: "default" }) => ({
+  ...contextEvent(text, {}, id), model, agent: "build", options: { maxTokens: 400 } as Record<string, unknown>,
+})
+const fakeKey = "ts-fixture-not-real-abcdef"
+const variants = ["low", "medium", "high"].map((id) => ({ id, settings: { reasoningEffort: id } }))
+const adaptive = ["low", "medium", "high"].map((id) => ({ id, settings: { effort: id, thinking: { type: "adaptive", display: "summarized" } } }))
+const validTarget = (model: ModelRef, agent: string): ReasoningTarget => ({
+  model: { ...model, variants: model.providerID === "fuelix-anthropic" ? adaptive : variants },
+  agent: { id: agent, request: { settings: {}, body: {} } },
+  provider: { id: model.providerID },
+})
+const targetFor = (result: ReturnType<typeof fakeRuntime>): JevPointRuntime => {
+  result.runtime.reasoningTarget = async (model, agent) => validTarget(model, agent)
+  return result.runtime
+}
 
 describe("variant choice", () => {
   test("rounds scores into four levels", () => {
@@ -254,5 +273,238 @@ describe("reasoning handler (shadow)", () => {
     release()
     await settle(runtime)
     expect(records).toEqual([])
+  })
+})
+
+describe("reasoning handler (enforce)", () => {
+  test("joins concurrent hooks and keeps effort for tool continuations and later turns without resolving a new key", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: async () => { await gate; return scored(1) } })
+    const runtime = targetFor(fake)
+    let keyReads = 0
+    runtime.secrets = async () => ++keyReads === 1 ? [fakeKey] : []
+    const handler = createReasoningHandler(runtime, enforce())
+    const a = eventFor()
+    const b = eventFor()
+    const pending = Promise.all([handler(a), handler(b)])
+    release()
+    await pending
+    const prompt = eventFor()
+    const continuation = { ...prompt, messages: [...prompt.messages, { role: "tool", content: [{ type: "text", text: "finished" }] }] }
+    await handler(continuation)
+    const next = eventFor("A later, unrelated turn", "msg_2")
+    await handler(next)
+    expect([a, b, continuation, next].map((e) => e.options)).toEqual(Array.from({ length: 4 }, () => ({ maxTokens: 400, reasoningEffort: "medium" })))
+    expect(keyReads).toBe(1)
+    expect(fake.requests).toHaveLength(1)
+    expect(fake.records).toHaveLength(1)
+    expect(fake.records[0]).toMatchObject({ choice: "medium", mode: "enforce", applied: true })
+    expect(fake.records[0]!.estimatedSavedTokens).toBeUndefined()
+  })
+
+  test("drops stale decisions, redacts the active key, and excludes attached skill content", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: async (request) => {
+      if (request.state === "Previous request") { await gate; return scored(0) }
+      return scored(2)
+    } })
+    const handler = createReasoningHandler(targetFor(fake), enforce())
+    const old = eventFor("Previous request")
+    const current = eventFor(`New request with ${fakeKey}`, "msg_2")
+    current.messages[0]!.content.unshift({ type: "text", text: '<skill_content name="fixture">\nPrivate fixture instruction\n</skill_content>' })
+    const waiting = handler(old)
+    await Bun.sleep(5)
+    await handler(current)
+    await waiting
+    release()
+    expect(fake.requests[0]!.signal?.aborted).toBe(true)
+    expect(fake.requests.at(-1)?.state).toBe("New request with [REDACTED]")
+    expect(old.options.reasoningEffort).toBeUndefined()
+    expect(current.options.reasoningEffort).toBe("high")
+    expect(fake.records).toHaveLength(1)
+  })
+
+  test("resets after explicit selections or model changes; existing options win", async () => {
+    let score = 1
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: () => scored(score) })
+    const handler = createReasoningHandler(targetFor(fake), enforce())
+    const first = eventFor()
+    await handler(first)
+    const explicit = eventFor("Keep high", "msg_2", { ...first.model, variant: "high" })
+    await handler(explicit)
+    expect(explicit.options).toEqual({ maxTokens: 400 })
+    score = 0
+    const back = eventFor("Re-evaluate the default", "msg_3")
+    await handler(back)
+    expect(back.options.reasoningEffort).toBe("low")
+    score = 2
+    const other = eventFor("Different model", "msg_4", { ...first.model, id: "gemini-4-hydrogen" })
+    await handler(other)
+    expect(other.options.reasoningEffort).toBe("high")
+    const existing = eventFor("Respect an earlier override", "msg_5", other.model)
+    existing.options.reasoning_effort = "low"
+    await handler(existing)
+    expect(existing.options).toEqual({ maxTokens: 400, reasoning_effort: "low" })
+    expect(fake.requests).toHaveLength(3)
+  })
+
+  test.each(["missing target", "wrong agent", "missing agent request", "ambiguous agent variant", "provider override"])("clears sticky effort on %s", async (kind) => {
+    let score = 1
+    let unsafe = false
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: () => scored(score) })
+    const runtime = targetFor(fake)
+    runtime.reasoningTarget = async (model, agent) => {
+      const target = validTarget(model, agent)
+      if (!unsafe) return target
+      if (kind === "wrong agent") return { ...target, agent: { ...target.agent, id: "another-agent" } }
+      if (kind === "missing agent request") return { ...target, agent: { ...target.agent, request: undefined } }
+      if (kind === "ambiguous agent variant") return { ...target, agent: { ...target.agent, model: { ...model, variant: null } } }
+      if (kind === "provider override") return { ...target, provider: { ...target.provider, settings: { reasoningMode: "manual", reasoningContext: {} } } }
+      return undefined
+    }
+    const handler = createReasoningHandler(runtime, enforce())
+    const first = eventFor()
+    await handler(first)
+    expect(first.options.reasoningEffort).toBe("medium")
+    unsafe = true
+    const skipped = eventFor("Metadata is not trustworthy", "msg_2")
+    await handler(skipped)
+    expect(skipped.options).toEqual({ maxTokens: 400 })
+    unsafe = false
+    score = 2
+    const next = eventFor("A new decision is required", "msg_3")
+    await handler(next)
+    expect(next.options.reasoningEffort).toBe("high")
+    expect(fake.requests).toHaveLength(2)
+  })
+
+  test("preserves explicit model, agent and hook reasoning options", async () => {
+    for (const fields of [{ reasoningMode: "manual" }, { reasoningContext: {} }, { reasoning_effort: "low" }, { thinkingBudget: 512 }, { maxReasoningTokens: 700 }, { output_config: {} }]) {
+      expect(hasReasoningOverride(fields)).toBe(true)
+      for (const origin of ["model", "agent", "provider", "hook"]) {
+        const fake = fakeRuntime({ secrets: [fakeKey] })
+        const runtime = targetFor(fake)
+        runtime.reasoningTarget = async (model, agent) => {
+          const target = validTarget(model, agent)
+          if (origin === "model") return { ...target, model: { ...target.model, settings: fields } }
+          if (origin === "agent") return { ...target, agent: { ...target.agent, request: { settings: fields, body: {} } } }
+          if (origin === "provider") return { ...target, provider: { ...target.provider, settings: fields } }
+          return target
+        }
+        const event = eventFor()
+        if (origin === "hook") Object.assign(event.options, fields)
+        const before = { ...event.options }
+        await createReasoningHandler(runtime, enforce())(event)
+        expect(event.options).toEqual(before)
+        expect(fake.requests).toEqual([])
+      }
+    }
+  })
+
+  test("adaptive Anthropic skips trivial effort only before a successful selection", async () => {
+    let score = 0
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: () => scored(score) })
+    const handler = createReasoningHandler(targetFor(fake), enforce())
+    const model = { providerID: "fuelix-anthropic", id: "claude-sonnet-4-6", variant: "default" }
+    const trivial = eventFor("Trivial fixture turn", "msg_1", model)
+    await handler(trivial)
+    expect(trivial.options).toEqual({ maxTokens: 400 })
+    expect(fake.records).toEqual([])
+    score = 2
+    const meaningful = eventFor("Meaningful fixture turn", "msg_2", model)
+    await handler(meaningful)
+    score = 0
+    const later = eventFor("Another trivial fixture turn", "msg_3", model)
+    await handler(later)
+    expect(meaningful.options).toEqual({ maxTokens: 400, effort: "high", thinking: { type: "adaptive", display: "summarized" } })
+    expect(later.options).toEqual(meaningful.options)
+    expect(fake.requests).toHaveLength(2)
+  })
+
+  test("a timed-out unresolved key is not sent or applied; the next request can decide", async () => {
+    const fake = fakeRuntime({ secrets: [fakeKey] })
+    const runtime = targetFor(fake)
+    let blocked = true
+    runtime.secrets = () => blocked ? new Promise(() => undefined) : Promise.resolve([fakeKey])
+    const handler = createReasoningHandler(runtime, enforce(100))
+    const first = eventFor()
+    await handler(first)
+    expect(fake.requests).toHaveLength(0)
+    expect(fake.records[0]).toMatchObject({ mode: "enforce", errorCode: "timeout", applied: false })
+    expect(first.options.reasoningEffort).toBeUndefined()
+    blocked = false
+    await handler(first)
+    expect(first.options.reasoningEffort).toBe("high")
+  })
+
+  test("a metadata timeout is not a network error even before the outer deadline", async () => {
+    const fake = fakeRuntime({ secrets: [fakeKey] })
+    const runtime = targetFor(fake)
+    runtime.reasoningTarget = async () => { throw new JevDeadlineError("timeout") }
+    const event = eventFor()
+    await createReasoningHandler(runtime, enforce())(event)
+    expect(event.options).toEqual({ maxTokens: 400 })
+    expect(fake.records[0]).toMatchObject({ mode: "enforce", applied: false, errorCode: "timeout" })
+    expect(fake.requests).toEqual([])
+  })
+
+  test("a classifier result that arrives after the deadline never applies or locks", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let first = true
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: async () => {
+      if (!first) return scored(2)
+      first = false
+      await gate
+      return scored(0)
+    } })
+    const handler = createReasoningHandler(targetFor(fake), enforce(100))
+    const late = eventFor()
+    await handler(late)
+    expect(fake.requests[0]?.signal?.aborted).toBe(true)
+    expect(fake.records[0]).toMatchObject({ mode: "enforce", applied: false, errorCode: "timeout" })
+    release()
+    const next = eventFor("Use a fresh classification", "msg_2")
+    await handler(next)
+    expect(late.options).toEqual({ maxTokens: 400 })
+    expect(next.options.reasoningEffort).toBe("high")
+    expect(fake.requests).toHaveLength(2)
+  })
+
+  test("disposal prevents late application", async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const fake = fakeRuntime({ secrets: [fakeKey], decide: async () => { await gate; return scored(2) } })
+    const event = eventFor()
+    const pending = createReasoningHandler(targetFor(fake), enforce())(event)
+    await Bun.sleep(5)
+    fake.state.disposed = true
+    release()
+    await pending
+    expect(event.options.reasoningEffort).toBeUndefined()
+    expect(fake.records).toEqual([])
+  })
+
+  test("rejects unsupported providers, ambiguous models, manual budgets and unsafe variant fields", () => {
+    const sample: ModelListEntry = { id: "gemini-4-neon", providerID: "fuelix", variants }
+    expect([...safeEfforts(sample).keys()]).toEqual(["low", "medium", "high"])
+    for (const target of [
+      { ...sample, providerID: "other" },
+      { ...sample, id: "grok-4.7" },
+      { ...sample, id: "gemini-2.5-flash-lite" },
+      { ...sample, id: "claude-sonnet-4-6" },
+      { ...sample, id: "mistral-large" },
+      { ...sample, providerID: "fuelix-openai", id: "gpt-5-chat" },
+      { ...sample, providerID: "fuelix-openai", id: "gpt-5-chat-2025-08-07" },
+      { ...sample, providerID: "fuelix-openai", id: "gpt-5.2-chat-2025-12-11" },
+      { ...sample, settings: { reasoningEffort: "low" } },
+      { ...sample, variants: [...variants, variants[0]!] },
+      { ...sample, variants: [{ ...variants[0]!, headers: { "x-fixture": "test" } }] },
+      { ...sample, variants: [{ ...variants[0]!, body: { reasoning_effort: "high" } }] },
+      { ...sample, variants: [{ id: "low", settings: { reasoningEffort: "low", maxTokens: 25, transport: "http" } }] },
+      { ...sample, providerID: "fuelix-anthropic", variants: [{ id: "high", settings: { effort: "high", thinking: { type: "enabled", budgetTokens: 2000 } } }] },
+    ]) expect(safeEfforts(target).size).toBe(0)
   })
 })

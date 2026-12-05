@@ -13,6 +13,13 @@ separate extension, described in [`guards.md`](guards.md).
 - The latest discovery attempt, its outcome, and the latest successful check.
 - Shared model-change history with fetch timestamps and complete added/removed model-ID lists.
 
+A second tab, **Jev**, shows estimated token savings from applied Jev enforce decisions: test-output compression and
+skill pruning. The estimate sums the character difference Jev reported, at roughly four characters per token.
+Reasoning enforcement is excluded, because it has no character difference to measure. The figure is not a billed
+token count and not a lifetime total. It covers only the extension host's default OpenCode data directory; records on
+another host or in a custom data directory are excluded. The tab reads the plugin's live telemetry while it is visible
+and does not change plugin configuration.
+
 Each setting under **What the plugin set up** includes a short explanation below its recorded value. These explain
 the credential source, request authentication, automatic checks, model types, provider activation, shell key protection,
 and batch tools.
@@ -29,10 +36,10 @@ Use OpenChamber 2.7.0 or later on web or desktop. Mobile and VS Code do not load
 In **Settings → Extensions**, add:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.10.0
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.11.0
 ```
 
-The pinned v0.10.0 release requests report access, a local service for model-check requests, and **Add a plugin to
+The pinned v0.11.0 release requests report access, a local service for model-check requests, and **Add a plugin to
 OpenCode**. OpenChamber loads the plugin and **TD-Plugin extension** from one package. Execution guards live in a
 separate extension, so this package does not request guard permissions. The plugin uses its default options.
 
@@ -76,7 +83,10 @@ named with the SHA-256 hash of the directory. A location without a project uses 
 
 The status view requests file access only to `~/.td-opencode-plugin/status/*.json`. The SDK file permission allows reading
 and writing those files; this view only reads them. Its authenticated local service runs with full user privileges and
-writes model-check requests. The separate guard extension requests its own permissions; see [`guards.md`](guards.md).
+writes model-check requests. The **Jev** tab reads the plugin's telemetry through this service route
+(`GET /jev-summary`); it creates no files. The service refuses the route when `XDG_DATA_HOME` points away from the
+default data directory, and the tab reports savings as unavailable in that case. The separate guard extension requests
+its own permissions; see [`guards.md`](guards.md).
 The combined package also requests permission to load the bundled OpenCode plugin. The extension-only folder leaves
 plugin installation under your control.
 
