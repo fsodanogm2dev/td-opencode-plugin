@@ -29,7 +29,7 @@ describe("authentication and transport rules", () => {
     expect((await call(makeApp(env), "POST", "/health")).status).toBe(405)
   })
 
-  test("the service has no routes besides /health and /model-check", async () => {
+  test("the service exposes no legacy guard or activation routes", async () => {
     env = makeEnv()
     const app = makeApp(env)
     for (const [method, url] of [

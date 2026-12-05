@@ -14,6 +14,7 @@ type Case = {
   answer: FileAnswer | null
   light?: boolean
   width?: number
+  jev?: boolean
   height: number
 }
 
@@ -52,13 +53,15 @@ const CASES: Case[] = [
     height: 1500,
   },
   { label: "Model history: none yet", directory: PROJECT, answer: report(scenarios.historyNull), width: 300, height: 1500 },
+  { label: "Jev (300px)", directory: PROJECT, answer: report(scenarios.added), jev: true, width: 300, height: 500 },
+  { label: "Jev, light (300px)", directory: PROJECT, answer: report(scenarios.added), jev: true, light: true, width: 300, height: 500 },
 ]
 
 const grid = document.getElementById("grid")!
 const only = new URLSearchParams(location.search).get("case")
 
 for (const [index, item] of CASES.entries()) {
-  if (only !== null && Number(only) !== index) continue
+  if (only !== null && (only === "jev" ? !item.jev : Number(only) !== index)) continue
   const figure = document.createElement("figure")
   const caption = document.createElement("figcaption")
   caption.textContent = `${index}. ${item.label}`
@@ -73,6 +76,31 @@ for (const [index, item] of CASES.entries()) {
 
   const mock = createMockHost({ post: (data) => frame.contentWindow?.postMessage(data, "*") })
   if (item.light) mock.setTheme(LIGHT_THEME)
+  if (item.jev) {
+    let reads = 0
+    const count = document.createElement("p")
+    count.textContent = "Jev reads: 0"
+    const toggle = document.createElement("button")
+    toggle.type = "button"
+    toggle.textContent = "Hide frame"
+    toggle.onclick = () => {
+      const hide = frame.style.opacity !== "0"
+      frame.style.opacity = hide ? "0" : "1"
+      frame.inert = hide
+      toggle.textContent = hide ? "Show frame" : "Hide frame"
+    }
+    figure.insertBefore(toggle, frame)
+    figure.insertBefore(count, frame)
+    mock.setService((call) => {
+      if (call.method !== "GET" || call.path !== "/jev-summary") return { code: "NO_SERVICE" }
+      count.textContent = `Jev reads: ${++reads}`
+      return { status: 200, body: JSON.stringify({ ok: true, data: {
+        updatedAt: new Date().toISOString(), incomplete: false,
+        testCompression: { appliedEvents: 10, estimatedSavedTokens: 9761 },
+        skillPruning: { appliedEvents: 6, estimatedSavedTokens: 3196 },
+      } }) }
+    })
+  }
   void reportPath(item.directory).then((path) => {
     if (item.answer) mock.files.set(path, item.answer)
   })

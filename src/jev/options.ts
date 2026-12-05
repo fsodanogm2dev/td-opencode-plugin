@@ -13,7 +13,7 @@
  *   "points": {
  *     "safetyPreCheck":  { "mode": "enforce", "timeoutMs": 1500, "riskThreshold": 0.2, "failClosed": true },
  *     "testCompression": { "mode": "enforce", "timeoutMs": 2500, "maxRawLength": 1200 },
- *     "skillPruning":    { "mode": "off", "timeoutMs": 800, "maxSkills": 3 },
+ *     "skillPruning":    { "mode": "off", "timeoutMs": 2500, "maxSkills": 3 },
  *     "reasoningBudget": { "mode": "off", "timeoutMs": 800 }
  *   }
  * }
@@ -57,15 +57,13 @@ export interface TestCompressionOptions {
 }
 
 export interface SkillPruningOptions {
-  /** `off` or `shadow`. `enforce` in the user's options becomes `shadow`. */
-  readonly mode: "off" | "shadow"
+  readonly mode: JevMode
   readonly timeoutMs: number
   readonly maxSkills: number
 }
 
 export interface ReasoningBudgetOptions {
-  /** `off` or `shadow`. `enforce` in the user's options becomes `shadow`. */
-  readonly mode: "off" | "shadow"
+  readonly mode: JevMode
   readonly timeoutMs: number
 }
 
@@ -102,7 +100,7 @@ export const DEFAULT_JEV_OPTIONS: JevOptions = {
   points: {
     safetyPreCheck: { mode: "enforce", timeoutMs: 1500, riskThreshold: 0.2, failClosed: true },
     testCompression: { mode: "enforce", timeoutMs: 2500, maxRawLength: 1200 },
-    skillPruning: { mode: "off", timeoutMs: 800, maxSkills: 3 },
+    skillPruning: { mode: "off", timeoutMs: 2500, maxSkills: 3 },
     reasoningBudget: { mode: "off", timeoutMs: 800 },
   },
 }
@@ -241,15 +239,6 @@ export function parseJevOptions(raw: unknown, env: Env, warnings: string[]): Jev
     return fallback
   }
 
-  /** Shadow-only points: `enforce` is not supported in this release and becomes `shadow`. */
-  const readShadowMode = (source: Section, path: string, fallback: "off" | "shadow"): "off" | "shadow" => {
-    if (source.mode === "enforce") {
-      warnings.push(`options.${path}.mode "enforce" is not supported yet; using "shadow"`)
-      return "shadow"
-    }
-    return readMode(source, path, fallback, ["off", "shadow"])
-  }
-
   for (const field of IGNORED_FIELDS) {
     if (field in root) warnings.push(`options.jev.${field} is not supported and is ignored`)
   }
@@ -299,12 +288,12 @@ export function parseJevOptions(raw: unknown, env: Env, warnings: string[]): Jev
         maxRawLength: readInteger(compressionRaw, "jev.points.testCompression", "maxRawLength", d.testCompression.maxRawLength, 100, 1_000_000),
       },
       skillPruning: {
-        mode: readShadowMode(skillsRaw, "jev.points.skillPruning", d.skillPruning.mode),
+        mode: readMode(skillsRaw, "jev.points.skillPruning", d.skillPruning.mode, all),
         timeoutMs: readInteger(skillsRaw, "jev.points.skillPruning", "timeoutMs", d.skillPruning.timeoutMs, 100, 30_000),
         maxSkills: readInteger(skillsRaw, "jev.points.skillPruning", "maxSkills", d.skillPruning.maxSkills, 1, 20),
       },
       reasoningBudget: {
-        mode: readShadowMode(reasoningRaw, "jev.points.reasoningBudget", d.reasoningBudget.mode),
+        mode: readMode(reasoningRaw, "jev.points.reasoningBudget", d.reasoningBudget.mode, all),
         timeoutMs: readInteger(reasoningRaw, "jev.points.reasoningBudget", "timeoutMs", d.reasoningBudget.timeoutMs, 100, 30_000),
       },
     },

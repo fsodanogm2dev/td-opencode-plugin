@@ -2,11 +2,12 @@
  * Routes of the TD-Plugin service. Transport-free: `handle` takes a parsed request and returns a status and
  * JSON body, so tests need no sockets.
  *
- * Routes: `GET /health` and `POST /model-check`. Every route needs the bearer token.
+ * Routes: `GET /health`, `GET /jev-summary`, and `POST /model-check`. Every route needs the bearer token.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { join } from "node:path"
 import { ApiError } from "./contract.ts"
+import { JevDataLocationError, type JevSummaryReader } from "./jev-summary.ts"
 import type { Runtime } from "./ports.ts"
 
 export const MAX_BODY_BYTES = 64 * 1024
@@ -30,6 +31,7 @@ export interface AppOptions {
   readonly runtime: Runtime
   readonly root: string
   readonly token: string
+  readonly jevSummary?: JevSummaryReader
   /** A new request ID: 22 base64url characters. Tests replace it. */
   readonly requestId?: () => string
   readonly log?: (code: string) => void
@@ -124,6 +126,20 @@ export function createApp(options: AppOptions): App {
     if (pathname === "/model-check") {
       allowed("POST")
       return requestModelCheck(request.body)
+    }
+    if (pathname === "/jev-summary") {
+      allowed("GET")
+      if (url.search || url.hash || request.body !== null ||
+          request.headers["transfer-encoding"] !== undefined ||
+          (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
+        throw new ApiError("INVALID_REQUEST")
+      }
+      try {
+        if (!options.jevSummary) throw new JevDataLocationError()
+        return { status: 200, body: { ok: true, data: await options.jevSummary() } }
+      } catch (error) {
+        throw new ApiError(error instanceof JevDataLocationError ? "JEV_DATA_LOCATION_UNSUPPORTED" : "JEV_READ_FAILED")
+      }
     }
     throw new ApiError("NOT_FOUND")
   }

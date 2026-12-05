@@ -107,6 +107,8 @@ export const JEV_ERROR_CODES = [
   "bad-request",
   "unauthorized",
   "payload-too-large",
+  "catalog-too-large",
+  "catalog-replaced",
   "unsupported-media-type",
   "unprocessable",
   "rate-limited",

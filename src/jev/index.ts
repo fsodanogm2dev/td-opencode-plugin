@@ -19,6 +19,7 @@ import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import type { Plugin } from "@opencode/plugin"
 import { defaultExec, type ExecFn, type KeychainCache } from "../fuelix/credentials.ts"
+import { loadCatalog } from "../fuelix/catalog.ts"
 import type { Logger } from "../log.ts"
 import { defaultJevRoot, JevArtifacts } from "./artifacts.ts"
 import type { JevCache } from "./cache.ts"
@@ -151,12 +152,24 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
           log.warn("Jev log store is unavailable; test-output compression leaves outputs unchanged")
         }
       }
+      const listModels = async () => (await ctx.model.list()).data as unknown as readonly ModelListEntry[]
+      let catalog: ReturnType<typeof loadCatalog> | undefined
       const runtime = createJevRuntime({
         client,
         keys,
         telemetry,
         ...(artifacts ? { artifacts } : {}),
-        listModels: async () => (await ctx.model.list()).data as unknown as readonly ModelListEntry[],
+        listModels,
+        reasoningTarget: async (model, agentID) => {
+          const { catalog: curated } = await (catalog ??= loadCatalog())
+          const entry = curated.models[model.id]
+          // Uncatalogued models can have generated placeholder variants. Do not treat them as gateway support.
+          if (entry?.provider !== model.providerID || entry.reasoning !== true || entry.kind !== "chat") return undefined
+          const [models, agent, provider] = await Promise.all([listModels(), ctx.agent.get({ agentID }), ctx.provider.get({ providerID: model.providerID })])
+          const matches = models.filter((m) => m.providerID === model.providerID && m.id === model.id && (m.modelID === undefined || m.modelID === model.id))
+          if (matches.length !== 1 || agent.data?.id !== agentID || provider.data?.id !== model.providerID) return undefined
+          return { model: matches[0]!, agent: agent.data, provider: provider.data }
+        },
         log,
         ...(deps.now ? { now: deps.now } : {}),
       })

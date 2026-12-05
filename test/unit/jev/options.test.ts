@@ -27,7 +27,7 @@ describe("parseJevOptions", () => {
     expect(options.keychainService).toBe("typesafe-api-key")
     expect(options.points.safetyPreCheck).toEqual({ mode: "enforce", timeoutMs: 1500, riskThreshold: 0.2, failClosed: true })
     expect(options.points.testCompression).toEqual({ mode: "enforce", timeoutMs: 2500, maxRawLength: 1200 })
-    expect(options.points.skillPruning.mode).toBe("off")
+    expect(options.points.skillPruning).toEqual({ mode: "off", timeoutMs: 2500, maxSkills: 3 })
     expect(options.points.reasoningBudget.mode).toBe("off")
   })
 
@@ -81,7 +81,7 @@ describe("parseJevOptions", () => {
     expect(options.telemetry).toBe(false)
     expect(options.points.safetyPreCheck).toEqual({ mode: "shadow", timeoutMs: 900, riskThreshold: 0.5, failClosed: false })
     expect(options.points.testCompression.mode).toBe("off")
-    expect(options.points.skillPruning).toEqual({ mode: "shadow", timeoutMs: 800, maxSkills: 5 })
+    expect(options.points.skillPruning).toEqual({ mode: "shadow", timeoutMs: 2500, maxSkills: 5 })
   })
 
   test("invalid values fall back with one warning each", () => {
@@ -104,14 +104,11 @@ describe("parseJevOptions", () => {
     expect(warnings.some((line) => line.startsWith("options.jev.points.reasoningBudget must be an object"))).toBe(true)
   })
 
-  test("enforce on skillPruning and reasoningBudget becomes shadow with a warning", () => {
-    const { options, warnings } = parse({ points: { skillPruning: { mode: "enforce" }, reasoningBudget: { mode: "enforce" } } })
-    expect(options.points.skillPruning.mode).toBe("shadow")
-    expect(options.points.reasoningBudget.mode).toBe("shadow")
-    expect(warnings).toEqual([
-      'options.jev.points.skillPruning.mode "enforce" is not supported yet; using "shadow"',
-      'options.jev.points.reasoningBudget.mode "enforce" is not supported yet; using "shadow"',
-    ])
+  test("skill pruning and reasoning budget accept enforce without a warning", () => {
+    const { options, warnings } = parse({ points: { skillPruning: { mode: "enforce", timeoutMs: 900 }, reasoningBudget: { mode: "enforce" } } })
+    expect(options.points.skillPruning).toEqual({ mode: "enforce", timeoutMs: 900, maxSkills: 3 })
+    expect(options.points.reasoningBudget.mode).toBe("enforce")
+    expect(warnings).toEqual([])
   })
 
   test("ignored fields warn without echoing their values", () => {

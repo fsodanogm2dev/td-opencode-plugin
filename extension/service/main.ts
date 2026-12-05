@@ -9,6 +9,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createApp } from "./app.ts"
 import { createHttpServer } from "./http.ts"
+import { createJevSummaryReader } from "./jev-summary.ts"
 import { nodeRuntime } from "./ports.ts"
 
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT)
@@ -19,9 +20,11 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || !token) {
   process.exit(1)
 }
 
+const home = homedir()
 const app = createApp({
   runtime: nodeRuntime(),
-  root: join(homedir(), ".td-opencode-plugin"),
+  root: join(home, ".td-opencode-plugin"),
+  jevSummary: createJevSummaryReader(home, process.env.XDG_DATA_HOME),
   token,
   // Log fixed codes only. Never log tokens, paths, commands, or request bodies.
   log: (code) => console.error(`td-plugin service: ${code}`),

@@ -18,6 +18,7 @@ import type { HostFrame } from "@openchamber/sdk"
 
 import { AUTH_BACKGROUND, SETUP_HELP } from "../panel/describe.ts"
 import { reportPath } from "../panel/hash.ts"
+import type { Timers } from "../panel/controller.ts"
 import type { Panel } from "../panel/main.ts"
 import { json, NOW, OTHER_PROJECT, PROJECT, scenarios, withReport } from "./support/fixtures.ts"
 import { createMockHost, type MockHost } from "./support/mock-host.ts"
@@ -32,7 +33,13 @@ const tick = async (n = 3) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0))
 }
 
-const start = async (options: { connectTimeoutMs?: number; checkPollMs?: number; checkTimeoutMs?: number } = {}) => {
+const start = async (options: {
+  connectTimeoutMs?: number
+  checkPollMs?: number
+  checkTimeoutMs?: number
+  jevTimers?: Timers
+  requestTimeoutMs?: number
+} = {}) => {
   const { startPanel } = await import("../panel/main.ts")
   document.body.innerHTML = '<main id="root"></main>'
   const root = document.getElementById("root") as HTMLElement
@@ -55,7 +62,8 @@ const start = async (options: { connectTimeoutMs?: number; checkPollMs?: number;
         for (const listener of listeners) listener(event)
       }),
   })
-  const host = connectHost({ target, acceptSource: (source) => source === parentWindow, requestTimeoutMs: 1000 })
+  const host = connectHost({ target, acceptSource: (source) => source === parentWindow, requestTimeoutMs: options.requestTimeoutMs ?? 1000 })
+  let setFrameVisible = (_visible: boolean) => {}
   panel = startPanel({
     root,
     host,
@@ -63,9 +71,15 @@ const start = async (options: { connectTimeoutMs?: number; checkPollMs?: number;
     pollMs: 60_000,
     checkPollMs: options.checkPollMs ?? 5,
     checkTimeoutMs: options.checkTimeoutMs ?? 2_000,
+    jevTimers: options.jevTimers,
+    observePanel: (_root, change) => {
+      setFrameVisible = change
+      change(true)
+      return () => { setFrameVisible = () => {} }
+    },
     now: () => NOW,
   })
-  return { root, mock }
+  return { root, mock, frameVisible: (visible: boolean) => setFrameVisible(visible) }
 }
 
 const text = (root: HTMLElement) => (root.textContent ?? "").replace(/\s+/g, " ")
@@ -87,13 +101,16 @@ describe("panel with a mock host", () => {
     expect(text(root)).toMatch(/OpenChamber did not connect|Open this panel in OpenChamber/)
   })
 
-  test("shows only the setup report: no tabs, no guard controls, no guard service calls", async () => {
+  test("opens Plugin setup by default without guard controls or service calls", async () => {
     const { root, mock } = await start()
     await serve(mock, PROJECT, json(scenarios.added))
     mock.ready(PROJECT)
     await tick()
     expect(root.querySelector(".hdr-title")?.textContent).toBe("TD-Plugin extension")
-    expect(root.querySelector("[role=tab], [role=tabpanel], #tab-guards, .gd")).toBeNull()
+    expect(root.querySelector("#tab-setup")?.getAttribute("aria-selected")).toBe("true")
+    expect(root.querySelector<HTMLElement>("#panel-setup")?.hidden).toBe(false)
+    expect(root.querySelector<HTMLElement>("#panel-jev")?.hidden).toBe(true)
+    expect(root.querySelector("#tab-guards, .gd")).toBeNull()
     expect(text(root)).not.toMatch(/Guards|Generate preview|Saved guards/)
     expect(mock.serviceCalls).toEqual([])
     expect(mock.generateCalls).toHaveLength(0)
@@ -441,12 +458,231 @@ describe("panel with a mock host", () => {
     mock.hold(true)
     mock.ready(PROJECT)
     await tick()
-    const before = text(root)
     panel?.dispose()
     panel = null
+    const before = text(root)
     mock.release(0)
     await tick()
     expect(text(root)).toBe(before)
+  })
+})
+
+describe("Jev tab", () => {
+  const updatedAt = new Date(NOW).toISOString()
+  const totals = (amount: number, incomplete = false) => ({
+    status: 200,
+    body: JSON.stringify({ ok: true, data: {
+      updatedAt, incomplete,
+      testCompression: { appliedEvents: amount ? 1 : 0, estimatedSavedTokens: amount },
+      skillPruning: { appliedEvents: amount ? 1 : 0, estimatedSavedTokens: amount ? 40 : 0 },
+    } }),
+  })
+  const node = (root: HTMLElement) => root.querySelector<HTMLElement>("#panel-jev")!
+  const notice = (root: HTMLElement) => node(root).querySelector(".jev-notice")?.textContent
+  const tab = (root: HTMLElement, id: "jev" | "setup") => root.querySelector<HTMLButtonElement>(`#tab-${id}`)!
+  const key = (target: HTMLElement, name: string) => target.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }))
+  const clock = () => {
+    const pending = new Set<() => void>()
+    const timers: Timers = {
+      setTimeout: (run) => { pending.add(run); return run },
+      clearTimeout: (run) => pending.delete(run as () => void),
+    }
+    const next = () => { for (const run of pending) { pending.delete(run); run() } }
+    return { timers, next, pending }
+  }
+
+  test("SDK tabs link labels to panels, keep keyboard focus, and preserve the setup controls", async () => {
+    const { root, mock } = await start()
+    mock.setService(() => totals(1200))
+    await serve(mock, PROJECT, json(scenarios.added))
+    mock.ready(PROJECT)
+    await tick()
+    const reload = root.querySelector(".ftr-button button")
+    expect(root.querySelector("[role=tablist]")?.getAttribute("aria-label")).toBe("TD-Plugin extension views")
+    expect(tab(root, "setup").getAttribute("aria-controls")).toBe("panel-setup")
+    expect(node(root).getAttribute("aria-labelledby")).toBe("tab-jev")
+    expect(tab(root, "jev").tabIndex).toBe(-1)
+    tab(root, "setup").focus()
+    key(tab(root, "setup"), "ArrowRight")
+    expect(document.activeElement).toBe(tab(root, "jev"))
+    expect(tab(root, "jev").getAttribute("aria-selected")).toBe("true")
+    expect(tab(root, "jev").tabIndex).toBe(0)
+    expect(root.querySelector<HTMLElement>("#panel-setup")?.hidden).toBe(true)
+    expect(node(root).hidden).toBe(false)
+    expect(text(node(root))).toContain("Reading Jev savings")
+    await tick()
+    expect(mock.serviceCalls).toEqual([{ method: "GET", path: "/jev-summary" }])
+    expect(text(node(root))).toContain("≈1,240")
+    expect(text(node(root))).toContain("2 applied changes")
+    expect(text(node(root))).not.toContain(PROJECT)
+    expect(node(root).querySelector("time")?.dateTime).toBe(updatedAt)
+    expect(document.activeElement).toBe(tab(root, "jev"))
+    key(tab(root, "jev"), "Home")
+    expect(document.activeElement).toBe(tab(root, "setup"))
+    expect(node(root).hidden).toBe(true)
+    expect(root.querySelector(".ftr-button button")).toBe(reload)
+    expect(text(root.querySelector<HTMLElement>("#panel-setup")!)).toContain("2 models added, 1 removed")
+  })
+
+  test("without a host connection, the Jev tab does not promise a retry or start a poll", async () => {
+    const { timers, pending } = clock()
+    const { root, mock } = await start({ connectTimeoutMs: 5, jevTimers: timers })
+    tab(root, "jev").click()
+    await until(() => notice(root) === "Not connected to OpenChamber.")
+    expect(node(root).querySelector("[role=status]")?.textContent).toBe("Not connected to OpenChamber.")
+    expect(text(node(root))).not.toMatch(/try again|retry/i)
+    expect(mock.serviceCalls).toHaveLength(0)
+    expect(pending.size).toBe(0)
+  })
+
+  test("an empty host summary cannot rule out savings in a custom OpenCode data directory or on another host", async () => {
+    const { root, mock } = await start()
+    // A 200 with no rows is also what the panel receives when only the OpenCode process uses a different XDG_DATA_HOME.
+    mock.setService(() => totals(0))
+    mock.ready(PROJECT)
+    tab(root, "jev").click()
+    await tick()
+    expect(notice(root)).toBe("No applied savings found in this host’s default data location.")
+    expect(text(node(root))).toContain("Records on a different host or in a custom OpenCode data directory are not included.")
+    expect(text(node(root))).not.toMatch(/no applied savings recorded|Jev is (off|disabled)/i)
+    expect(node(root).querySelector<HTMLElement>(".jev-summary")?.hidden).toBe(true)
+  })
+
+  test("distinguishes unavailable, empty, incomplete and failed refresh", async () => {
+    const { timers, next } = clock()
+    const { root, mock } = await start({ jevTimers: timers })
+    mock.setService(() => ({ status: 503, body: 'private text must not be copied' }))
+    mock.ready(null)
+    tab(root, "jev").click()
+    await tick()
+    expect(text(node(root))).toContain("Jev savings are unavailable")
+    expect(text(node(root))).not.toContain("private text")
+    expect(node(root).querySelector<HTMLElement>(".jev-summary")?.hidden).toBe(true)
+    mock.setService(() => totals(0))
+    next()
+    await tick()
+    expect(text(node(root))).toContain("No applied savings found in this host’s default data location")
+    mock.setService(() => totals(160, true))
+    next()
+    await tick()
+    expect(text(node(root))).toContain("Some records could not be read")
+    expect(text(node(root))).toContain("≈200")
+    mock.setService(() => ({ status: 200, body: '{"not":"an aggregate"}' }))
+    next()
+    await tick()
+    expect(text(node(root))).toContain("Showing the last successful read")
+    expect(text(node(root))).toContain("≈200")
+    expect(node(root).querySelector("time")?.dateTime).toBe(updatedAt)
+    mock.setService(() => totals(60))
+    next()
+    await tick()
+    expect(text(node(root))).toContain("≈100")
+    expect(text(node(root))).not.toContain("Showing the last successful read")
+  })
+
+  test("the SDK times out an unanswered read, drops its late reply, and retries only while visible", async () => {
+    const { timers, pending, next } = clock()
+    const { root, mock, frameVisible } = await start({ jevTimers: timers, requestTimeoutMs: 25 })
+    let release: (() => void) | undefined
+    mock.setService(() => new Promise((resolve) => { release = () => resolve(totals(5000)) }))
+    mock.ready(PROJECT)
+    tab(root, "jev").click()
+    await until(() => mock.serviceCalls.length === 1)
+    next()
+    expect(mock.serviceCalls).toHaveLength(1)
+    await until(() => notice(root) === "OpenChamber did not answer in time.")
+    expect(pending.size).toBe(1)
+    frameVisible(false)
+    expect(pending.size).toBe(0)
+    next()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(1)
+
+    mock.setService(() => totals(10))
+    frameVisible(true)
+    await until(() => text(node(root)).includes("≈50"))
+    release!()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(2)
+    expect(text(node(root))).toContain("≈50")
+    expect(text(node(root))).not.toContain("≈5,040")
+    expect(node(root).querySelector<HTMLElement>(".jev-notice")?.hidden).toBe(true)
+    expect(pending.size).toBe(1)
+  })
+
+  test("pauses when hidden, discards a stale reply, and stops on tab switch or dispose", async () => {
+    const { timers, next, pending } = clock()
+    const { root, mock, frameVisible } = await start({ jevTimers: timers })
+    let release: (() => void) | undefined
+    mock.setService(() => new Promise((resolve) => { release = () => resolve(totals(5000)) }))
+    mock.ready(PROJECT)
+    frameVisible(false)
+    tab(root, "jev").click()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(0)
+    frameVisible(true)
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(1)
+    frameVisible(false)
+    frameVisible(true)
+    next()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(1)
+    mock.setService(() => totals(10))
+    release!()
+    await tick(5)
+    expect(mock.serviceCalls).toHaveLength(2)
+    expect(text(node(root))).toContain("≈50")
+    expect(text(node(root))).not.toContain("≈5,040")
+    expect(pending.size).toBe(1)
+    frameVisible(false)
+    expect(pending.size).toBe(0)
+    next()
+    frameVisible(true)
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(3)
+    tab(root, "setup").click()
+    expect(pending.size).toBe(0)
+    next()
+    tab(root, "jev").click()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(4)
+    panel?.dispose()
+    panel = null
+    expect(pending.size).toBe(0)
+    next()
+    await tick()
+    expect(mock.serviceCalls).toHaveLength(4)
+  })
+
+  test("suspends polling in a background browser tab even if the host frame is exposed", async () => {
+    const { timers, next, pending } = clock()
+    const { root, mock } = await start({ jevTimers: timers })
+    const original = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    const setVisibility = (value: "hidden" | "visible") => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value })
+      document.dispatchEvent(new Event("visibilitychange"))
+    }
+    try {
+      mock.setService(() => totals(10))
+      mock.ready(PROJECT)
+      setVisibility("hidden")
+      tab(root, "jev").click()
+      await tick()
+      expect(mock.serviceCalls).toHaveLength(0)
+      setVisibility("visible")
+      await tick()
+      expect(mock.serviceCalls).toHaveLength(1)
+      expect(pending.size).toBe(1)
+      setVisibility("hidden")
+      expect(pending.size).toBe(0)
+      next()
+      await tick()
+      expect(mock.serviceCalls).toHaveLength(1)
+    } finally {
+      if (original) Object.defineProperty(document, "visibilityState", original)
+      else Reflect.deleteProperty(document, "visibilityState")
+    }
   })
 })
 
