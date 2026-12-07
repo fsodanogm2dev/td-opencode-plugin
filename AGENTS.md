@@ -17,6 +17,7 @@ Guidance for AI coding agents that work in this repository.
 
 Active plans go in `docs/plans/pending/`; tick their steps as they finish. Finished plans move to `docs/plans/done/`.
 Release notes are in `CHANGELOG.md`.
+For each fix, bump the version, open a pull request, and merge it after the checks pass.
 
 ## Commands
 

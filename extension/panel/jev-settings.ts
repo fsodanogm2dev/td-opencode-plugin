@@ -101,7 +101,8 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
   }
   const action = h("div", "jev-settings-actions")
   const save = h("button", "jev-settings-save")
-  save.type = "submit"
+  // OpenChamber can embed the panel without allow-forms, which blocks native submit events.
+  save.type = "button"
   const spinner = h("span", "jev-settings-spinner")
   spinner.setAttribute("aria-hidden", "true")
   const saveLabel = h("span", "jev-settings-save-label", "Save settings")
@@ -200,8 +201,7 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     if (flash !== undefined) { clearTimeout(flash); flash = undefined }
     render()
   }
-  const submit = async (event: Event) => {
-    event.preventDefault()
+  const saveSettings = async () => {
     const wanted = draft()
     const values = readControls()
     if (disposed || !wanted || !values || !same(wanted, values) || !canSave()) return
@@ -229,8 +229,11 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     // A request may have completed while the panel was hidden. Recheck on reentry, never retry the write.
     if (ticket !== generation || saveFailure?.unconfirmed) void refresh()
   }
+  const onSave = () => { void saveSettings() }
+  const onSubmit = (event: Event) => { event.preventDefault(); void saveSettings() }
   form.addEventListener("change", change)
-  form.addEventListener("submit", submit)
+  form.addEventListener("submit", onSubmit)
+  save.addEventListener("click", onSave)
   render()
 
   return {
@@ -252,7 +255,8 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
       active = false
       if (flash !== undefined) clearTimeout(flash)
       form.removeEventListener("change", change)
-      form.removeEventListener("submit", submit)
+      form.removeEventListener("submit", onSubmit)
+      save.removeEventListener("click", onSave)
       render()
     },
   }

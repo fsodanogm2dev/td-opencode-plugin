@@ -100,6 +100,24 @@ test("loads saved modes and credential source, then writes only the exact settin
   expect(calls.filter((req) => req.method === "POST")).toHaveLength(1)
 })
 
+test("the save button sends an enforce draft without relying on form submission", async () => {
+  const wanted = { ...saved, skillPruning: "enforce" } as const
+  const { settings, calls, change, save, status } = start((req) => req.method === "GET"
+    ? answer(saved, "applied")
+    : answer(wanted, "unknown", 202))
+  settings.setActive(true)
+  await tick()
+  change("skillPruning", "enforce")
+  expect(text(status)).toContain("unsaved changes")
+  // A sandboxed iframe without allow-forms blocks the submit event, but not button clicks.
+  expect(save.type).toBe("button")
+  save.click()
+  await tick()
+  expect(calls.filter((req) => req.method === "POST")).toHaveLength(1)
+  expect(JSON.parse(calls[1]!.body!)).toEqual(wanted)
+  expect(text(status)).toBe("Saved on this host. Waiting for local OpenCode confirmation.")
+})
+
 test("refresh and tab reentry preserve drafts, merge untouched fields, and block explicit configuration", async () => {
   let current = answer()
   const { settings, calls, field, change, save, status, submit } = start(() => current)
