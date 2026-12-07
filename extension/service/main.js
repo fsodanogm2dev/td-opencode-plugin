@@ -147,7 +147,7 @@ function createJevSettingsStore({
     }
   }
   async function readChecked(path, dirs) {
-    for (let attempt = 0;attempt < 2; attempt++) {
+    for (let attempt = 0;attempt < 4; attempt++) {
       const before = await statIfPresent(path);
       if (!before) {
         await confirm(dirs);
@@ -264,14 +264,14 @@ function createJevSettingsStore({
         await confirm(dirs);
         const leases = [];
         const time = now();
-        for (let count = 0;; count++) {
+        for (let count = 0;; ) {
           const entry = await directory.read();
           if (!entry)
             break;
-          if (count >= MAX_ENTRIES)
-            throw unsafe();
           if (!LEASE_FILE.test(entry.name) && !TEMP_FILE.test(entry.name))
             continue;
+          if (count++ >= MAX_ENTRIES)
+            throw unsafe();
           const path = join(runtime, entry.name);
           const stat = await statIfPresent(path);
           if (!stat)
