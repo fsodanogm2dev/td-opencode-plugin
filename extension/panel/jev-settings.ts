@@ -100,8 +100,12 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     form.append(row)
   }
   const action = h("div", "jev-settings-actions")
-  const save = h("button", "jev-settings-save", "Save settings")
+  const save = h("button", "jev-settings-save")
   save.type = "submit"
+  const spinner = h("span", "jev-settings-spinner")
+  spinner.setAttribute("aria-hidden", "true")
+  const saveLabel = h("span", "jev-settings-save-label", "Save settings")
+  save.append(spinner, saveLabel)
   const status = h("p", "jev-settings-status note")
   status.id = "jev-settings-status"
   status.setAttribute("role", "status")
@@ -122,6 +126,7 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
   let accepted: PanelJevSettings | undefined
   let readFailure = ""
   let saveFailure: { message: string; unconfirmed?: PanelJevSettings } | undefined
+  let flash: ReturnType<typeof setTimeout> | undefined
 
   const draft = () => saved ? { ...saved.settings, ...edits } : undefined
   const canEdit = () => active && !!saved && saved.status !== "explicit-configuration" && !saving
@@ -135,6 +140,8 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
       select.disabled = !canEdit()
     }
     save.disabled = !canSave()
+    save.dataset.state = saving ? "saving" : flash !== undefined ? "saved" : "idle"
+    saveLabel.textContent = saving ? "Saving…" : flash !== undefined ? "Saved" : "Save settings"
     const message = saving ? "Saving Jev settings…"
       : readFailure || (disconnected ? "Not connected to OpenChamber."
         : saved?.status === "explicit-configuration" ? EXPLICIT
@@ -190,6 +197,7 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     if (!key || !values || !canEdit()) { render(); return }
     edit(key, values)
     saveFailure = undefined
+    if (flash !== undefined) { clearTimeout(flash); flash = undefined }
     render()
   }
   const submit = async (event: Event) => {
@@ -207,6 +215,8 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     if (answer.ok) {
       accepted = answer.data.settings
       setSaved(answer.data)
+      if (flash !== undefined) clearTimeout(flash)
+      flash = setTimeout(() => { flash = undefined; render() }, 1800)
     } else {
       if (answer.code === "JEV_SETTINGS_EXPLICIT_CONFIGURATION" && saved) {
         saved = { ...saved, status: "explicit-configuration" }
@@ -240,6 +250,7 @@ export function mountJevSettings(root: HTMLElement, host: Pick<HostClient, "serv
     dispose() {
       disposed = true
       active = false
+      if (flash !== undefined) clearTimeout(flash)
       form.removeEventListener("change", change)
       form.removeEventListener("submit", submit)
       render()

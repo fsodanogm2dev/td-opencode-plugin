@@ -78,9 +78,15 @@ test("loads saved modes and credential source, then writes only the exact settin
   expect(JSON.parse(calls[1]!.body!)).toEqual(wanted)
   expect(text(status)).toBe("Saving Jev settings…")
   expect(save.disabled).toBe(true)
+  expect(save.dataset.state).toBe("saving")
+  expect(text(save)).toContain("Saving…")
   finish!(answer(wanted, "unknown", 202))
   await tick()
   expect(text(status)).toBe("Saved on this host. Waiting for local OpenCode confirmation.")
+  expect(save.dataset.state).toBe("saved")
+  expect(text(save)).toContain("Saved")
+  await settings.refresh()
+  expect(save.dataset.state).toBe("saved") // The confirmation flash survives a background refresh.
 
   current = answer(wanted, "applied")
   await settings.refresh()

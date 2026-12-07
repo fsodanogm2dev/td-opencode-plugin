@@ -208,6 +208,14 @@
       .jev-settings select { min-width: 0; max-width: 100%; background: var(--oc-bg, Field); color: var(--oc-fg, FieldText); }
       .jev-settings button { background: var(--oc-primary, ButtonFace); color: var(--oc-primary-fg, ButtonText); font-weight: 600; }
       .jev-settings button:disabled { background: var(--oc-muted-surface, ButtonFace); color: var(--oc-muted, GrayText); }
+      .jev-settings-save { display: inline-flex; align-items: center; gap: 7px; }
+      .jev-settings-save[data-state="saved"] { background: var(--oc-success, var(--oc-primary, ButtonFace)); }
+      .jev-settings-spinner { display: none; flex: none; width: 12px; height: 12px; border-radius: 50%; }
+      .jev-settings-save[data-state="saving"] .jev-settings-spinner {
+        display: inline-block; border: 2px solid currentColor; border-top-color: transparent; animation: jev-spin .7s linear infinite;
+      }
+      @keyframes jev-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .jev-settings-save[data-state="saving"] .jev-settings-spinner { animation: none; } }
       .jev-settings :is(select, button):focus-visible { outline: 2px solid var(--oc-focus, currentColor); outline-offset: 2px; }
       .jev-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
       .jev-settings-status { flex: 1 1 170px; }

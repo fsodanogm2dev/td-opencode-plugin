@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.2 (beta), 2026-12-07
+
+### Changed
+
+- The **Save settings** button in the Jev tab shows a spinner and **Saving…** while a save is in flight, then a brief
+  **Saved** confirmation when it succeeds.
+
 ## 0.11.1 (beta), 2026-12-07
 
 ### Added
