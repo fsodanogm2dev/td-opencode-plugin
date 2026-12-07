@@ -43,7 +43,7 @@ Add `jev` to the options of your existing plugin entry, as in this example:
 
 ```jsonc
 {
-  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.11.2",
+  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.11.3",
   "options": {
     "jev": { "enabled": true, "model": "jev-1.14.0" }
   }

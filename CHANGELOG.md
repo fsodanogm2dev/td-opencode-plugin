@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.3 (beta), 2026-12-07
+
+### Fixed
+
+- The Jev tab's **Save settings** button now works in OpenChamber's sandboxed extension panel.
+
 ## 0.11.2 (beta), 2026-12-07
 
 ### Changed
