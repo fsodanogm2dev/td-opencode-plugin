@@ -2,11 +2,14 @@
  * Routes of the TD-Plugin service. Transport-free: `handle` takes a parsed request and returns a status and
  * JSON body, so tests need no sockets.
  *
- * Routes: `GET /health`, `GET /jev-summary`, and `POST /model-check`. Every route needs the bearer token.
+ * Every route needs the bearer token.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { join } from "node:path"
+import { parsePanelJevSettings } from "../../src/jev/panel-settings.ts"
+import { JEV_SETTINGS_MAX_BYTES } from "../../src/jev/panel-settings-store.ts"
 import { ApiError } from "./contract.ts"
+import type { JevSettingsService } from "./jev-settings.ts"
 import { JevDataLocationError, type JevSummaryReader } from "./jev-summary.ts"
 import type { Runtime } from "./ports.ts"
 
@@ -32,6 +35,7 @@ export interface AppOptions {
   readonly root: string
   readonly token: string
   readonly jevSummary?: JevSummaryReader
+  readonly jevSettings?: JevSettingsService
   /** A new request ID: 22 base64url characters. Tests replace it. */
   readonly requestId?: () => string
   readonly log?: (code: string) => void
@@ -126,6 +130,32 @@ export function createApp(options: AppOptions): App {
     if (pathname === "/model-check") {
       allowed("POST")
       return requestModelCheck(request.body)
+    }
+    if (pathname === "/jev-settings") {
+      allowed("GET", "POST")
+      if (url.search || url.hash) throw new ApiError("INVALID_REQUEST")
+      if (method === "GET") {
+        if (request.body !== null || request.headers["transfer-encoding"] !== undefined ||
+            (request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0")) {
+          throw new ApiError("INVALID_REQUEST")
+        }
+        if (!options.jevSettings) throw new ApiError("JEV_SETTINGS_LOCATION_UNSUPPORTED")
+        return { status: 200, body: { ok: true, data: await options.jevSettings.read() } }
+      }
+      const contentType = request.headers["content-type"]
+      if (request.body === null ||
+          (contentType !== undefined && contentType.split(";", 1)[0]?.trim().toLowerCase() !== "application/json")) {
+        throw new ApiError("INVALID_REQUEST")
+      }
+      if (Buffer.byteLength(request.body, "utf8") > JEV_SETTINGS_MAX_BYTES) throw new ApiError("JEV_SETTINGS_PAYLOAD_TOO_LARGE")
+      const parsed = parseJsonObject(request.body)
+      const settings = parsePanelJevSettings(parsed)
+      // Accepted values are fixed strings. Counting JSON member names also rejects duplicated names.
+      if (!settings || request.body.match(/"(?:[^"\\]|\\.)*"\s*:/gu)?.length !== Object.keys(settings).length) {
+        throw new ApiError("INVALID_REQUEST")
+      }
+      if (!options.jevSettings) throw new ApiError("JEV_SETTINGS_LOCATION_UNSUPPORTED")
+      return { status: 202, body: { ok: true, data: await options.jevSettings.save(settings) } }
     }
     if (pathname === "/jev-summary") {
       allowed("GET")

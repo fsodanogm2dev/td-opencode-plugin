@@ -81,10 +81,10 @@ async function readKeychain(input: ResolveJevKeyInput): Promise<string | undefin
   return entry.promise
 }
 
-async function readCredentialStore(input: ResolveJevKeyInput): Promise<string | undefined> {
+async function readCredentialStore(input: ResolveJevKeyInput, signal?: AbortSignal): Promise<string | undefined> {
   try {
     const connection = await input.integration.connection.active(TYPESAFE_INTEGRATION_ID)
-    if (!connection) return undefined
+    if (!connection || signal?.aborted) return undefined
     const value = await input.integration.connection.resolve(connection)
     if (value?.type === "key") return clean(value.key)
   } catch {
@@ -94,10 +94,13 @@ async function readCredentialStore(input: ResolveJevKeyInput): Promise<string | 
 }
 
 /** One resolution pass: Keychain, then credential store, then environment. Never throws. */
-export async function resolveJevKey(input: ResolveJevKeyInput): Promise<JevKey | undefined> {
+export async function resolveJevKey(input: ResolveJevKeyInput, signal?: AbortSignal): Promise<JevKey | undefined> {
+  if (signal?.aborted) return undefined
   const keychainKey = await readKeychain(input)
+  if (signal?.aborted) return undefined
   if (keychainKey) return { key: keychainKey, source: "keychain" }
-  const storeKey = await readCredentialStore(input)
+  const storeKey = await readCredentialStore(input, signal)
+  if (signal?.aborted) return undefined
   if (storeKey) return { key: storeKey, source: "credential-store" }
   const envKey = clean(input.env[TYPESAFE_ENV_NAME])
   if (envKey) return { key: envKey, source: "env" }
@@ -129,6 +132,7 @@ export interface JevKeyProviderHandle extends JevKeyProvider {
 }
 
 const TIMED_OUT = Symbol("timed out")
+const CANCELED = Symbol("canceled")
 
 /**
  * Key provider for the client. Concurrent calls share one resolution. A missing key is not remembered beyond
@@ -139,7 +143,7 @@ const TIMED_OUT = Symbol("timed out")
  * replace the key or the source of a newer lookup.
  */
 export function createJevKeyProvider(input: JevKeyProviderInput): JevKeyProviderHandle {
-  return createCachedKeyProvider(input, () => resolveJevKey(input), "TypeSafe key")
+  return createCachedKeyProvider(input, (signal) => resolveJevKey(input, signal), "TypeSafe key")
 }
 
 export function createClassifierKeyProvider(input: ClassifierKeyProviderInput): JevKeyProviderHandle {
@@ -148,12 +152,13 @@ export function createClassifierKeyProvider(input: ClassifierKeyProviderInput): 
 
 function createCachedKeyProvider(
   input: KeyProviderOptions,
-  resolve: () => Promise<JevKey | undefined>,
+  resolve: (signal: AbortSignal) => Promise<JevKey | undefined>,
   label: "TypeSafe key" | "OpenChamber classifier credential",
 ): JevKeyProviderHandle {
   const now = input.now ?? Date.now
   const ttlMs = input.ttlMs ?? KEY_TTL_MS
   const timeoutMs = input.resolutionTimeoutMs ?? KEY_RESOLUTION_TIMEOUT_MS
+  const lifecycle = new AbortController()
   let inflight: Promise<JevKey | undefined> | undefined
   let cached: { readonly at: number; readonly value: JevKey | undefined } | undefined
   let warnedNoKey = false
@@ -167,10 +172,17 @@ function createCachedKeyProvider(
     const expired = new Promise<typeof TIMED_OUT>((resolve) => {
       timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs)
     })
+    let onAbort!: () => void
+    const canceled = new Promise<typeof CANCELED>((resolve) => {
+      onAbort = () => resolve(CANCELED)
+      lifecycle.signal.addEventListener("abort", onAbort, { once: true })
+    })
     // The lookup never rejects. A result that arrives after its attempt timed out is dropped.
-    const lookup = resolve().catch(() => undefined)
-    const run = Promise.race([lookup, expired]).then((outcome) => {
+    const lookup = resolve(lifecycle.signal).catch(() => undefined)
+    const run = Promise.race([lookup, expired, canceled]).then((outcome) => {
       clearTimeout(timer)
+      lifecycle.signal.removeEventListener("abort", onAbort)
+      if (outcome === CANCELED || lifecycle.signal.aborted) return undefined
       if (outcome === TIMED_OUT) {
         if (!warnedTimeout) {
           warnedTimeout = true
@@ -199,6 +211,7 @@ function createCachedKeyProvider(
       return lastSource
     },
     async resolve() {
+      if (lifecycle.signal.aborted) return undefined
       if (cached && now() - cached.at < ttlMs) return cached.value
       if (inflight) return inflight
       const run = start()
@@ -208,6 +221,11 @@ function createCachedKeyProvider(
       } finally {
         if (inflight === run) inflight = undefined
       }
+    },
+    dispose() {
+      lifecycle.abort()
+      cached = undefined
+      lastSource = undefined
     },
   }
 }

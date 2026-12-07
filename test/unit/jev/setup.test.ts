@@ -342,6 +342,34 @@ describe("setupJev", () => {
     await fake.hooks.get("permission.evaluate")![0]!(event)
     expect(event.effect).toBe("allow")
   })
+
+  test("cleanup aborts an active classifier request and leaves its captured tool result unchanged", async () => {
+    const fake = fakeCtx()
+    let fetched!: () => void
+    const started = new Promise<void>((resolve) => { fetched = resolve })
+    let aborted = false
+    const cleanup = await setupJev(fake.ctx, enabled({}, {
+      safetyPreCheck: { mode: "off" }, testCompression: { mode: "shadow", maxRawLength: 100 },
+    }), fakeLog().log, baseDeps({
+      strictCleanup: true,
+      env: { TYPESAFE_API_KEY: "ts-test-not-a-real-key" },
+      fetch: (_url, init) => new Promise<Response>((_resolve, reject) => {
+        init.signal!.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")) }, { once: true })
+        fetched()
+      }),
+    }))
+    const original = { content: `Error: assertion failed\n${"test output\n".repeat(40)}`, metadata: { exit: 1 } }
+    const event = { tool: "shell", sessionID: "s", id: "c", status: "completed", result: original }
+    const callback = fake.hooks.get("tool.execute.after")![0]!
+    const pending = callback(event)
+    await started
+    await cleanup()
+    expect(aborted).toBe(true)
+    await pending
+    expect(event.result).toBe(original)
+    await callback(event)
+    expect(event.result).toBe(original)
+  })
 })
 
 describe("withDeadline", () => {

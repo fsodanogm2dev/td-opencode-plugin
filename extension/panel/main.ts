@@ -1,16 +1,18 @@
 /**
  * Panel entry. Connects to OpenChamber and follows the current location.
  *
- * It reads that location's saved plugin report. It never writes files. Only when the user selects
+ * It reads that location's saved plugin report without writing files directly. Only when the user selects
  * Check models now, it sends one `POST /model-check` to this extension's service and then reads the
  * saved report again until the plugin answers. It never checks on open, on a timer, or on a poll;
- * the plugin's own automatic check is unchanged. The Jev tab reads an aggregate only while visible.
+ * the plugin's own automatic check is unchanged. The Jev tab reads while its frame intersects and the document is visible.
+ * Only Save settings sends `POST /jev-settings`.
  * The panel never sends prompts or changes sessions.
  */
 import { connectHost, type HostClient } from "@openchamber/sdk"
 import { applyHostReady } from "@openchamber/sdk/ui"
 
 import { createController, type CheckRequester, type Controller, type Timers } from "./controller.ts"
+import { mountJevSettings } from "./jev-settings.ts"
 import { createJevView } from "./jev-view.ts"
 import { createJevPoller, observePanel, requestJevSummary, type ObservePanel } from "./jev.ts"
 import { createCheckRequester } from "./model-check.ts"
@@ -83,6 +85,7 @@ export const startPanel = (options: StartOptions): Panel => {
   })
   view.render(controller.state(), "host")
   const jevView = createJevView(jevPanel, () => locale)
+  const settings = mountJevSettings(jevView.settings, host)
   const jev = createJevPoller({
     request: () => requestJevSummary(host),
     render: jevView.render,
@@ -91,7 +94,11 @@ export const startPanel = (options: StartOptions): Panel => {
       clearTimeout: (handle) => win.clearTimeout(handle as number),
     },
   })
-  const syncJev = () => jev.setActive(ready && activeTab === "jev" && panelVisible && visible())
+  const syncJev = () => {
+    const active = ready && activeTab === "jev" && panelVisible && visible()
+    jev.setActive(active)
+    settings.setActive(active)
+  }
   const tabs = mountStatusTabs(options.root, { setup: setupPanel, jev: jevPanel }, (next) => {
     activeTab = next
     syncJev()
@@ -105,12 +112,14 @@ export const startPanel = (options: StartOptions): Panel => {
     if (!ready && !disposed) {
       controller.noHost(embedded ? "no-answer" : "not-embedded")
       jev.noHost()
+      settings.noHost()
     }
   }, options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS)
   if (!embedded && !options.host) {
     win.clearTimeout(connectTimer)
     controller.noHost("not-embedded")
     jev.noHost()
+    settings.noHost()
   }
 
   const stopReady = host.onReady((ctx) => {
@@ -131,6 +140,7 @@ export const startPanel = (options: StartOptions): Panel => {
     if (!visible() || !ready) return
     controller.reload({ quiet: true })
     view.tick()
+    void settings.refresh()
   }, options.pollMs ?? POLL_MS)
 
   const onVisibility = () => {
@@ -154,6 +164,7 @@ export const startPanel = (options: StartOptions): Panel => {
     stopDirectory()
     controller.dispose()
     jev.dispose()
+    settings.dispose()
     tabs.dispose()
     host.dispose()
   }

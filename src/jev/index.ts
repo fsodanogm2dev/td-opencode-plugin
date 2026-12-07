@@ -27,7 +27,7 @@ import { createJevClient, type FetchFn } from "./client.ts"
 import { createClassifierKeyProvider, createJevKeyProvider, TYPESAFE_ENV_NAME, TYPESAFE_INTEGRATION_ID } from "./credentials.ts"
 import type { JevOptions } from "./options.ts"
 import { registerReasoning } from "./points/reasoning.ts"
-import { disposeAll, registerSafety, type Registration } from "./points/safety.ts"
+import { registerSafety, type Registration } from "./points/safety.ts"
 import { registerSkills } from "./points/skills.ts"
 import { registerTestOutput } from "./points/test-output.ts"
 import { createJevRuntime, type ModelListEntry } from "./runtime.ts"
@@ -56,6 +56,8 @@ export interface JevDeps {
   readonly root?: string
   /** Set to `false` to skip the cleanup of old logs at startup. */
   readonly cleanupLogs?: boolean
+  /** A live reconfiguration must not acknowledge a failed unregistration. */
+  readonly strictCleanup?: boolean
 }
 
 /** Paths where the legacy plugin read `jev.json`. Only their existence is checked. */
@@ -76,10 +78,21 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
   const classifier = options.credentials === "openchamber-classifier"
   const registrations: Registration[] = []
   let runtimeDispose: (() => Promise<void>) | undefined
+  let logCleanup: Promise<unknown> | undefined
 
   const rollback = async (): Promise<void> => {
-    await disposeAll(registrations)
-    await runtimeDispose?.().catch(() => undefined)
+    // Abort first. OpenCode can still be executing a callback captured before its registration is removed.
+    const disposal = runtimeDispose?.()
+    const failed: Registration[] = []
+    for (const registration of registrations.splice(0).reverse()) {
+      try { await registration.dispose() } catch { failed.push(registration) }
+    }
+    await disposal?.catch(() => undefined)
+    await logCleanup
+    if (deps.strictCleanup && failed.length) {
+      registrations.push(...failed.reverse())
+      throw new Error(JEV_SETUP_FAILED)
+    }
   }
 
   try {
@@ -175,7 +188,7 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
       })
       runtimeDispose = () => runtime.dispose()
 
-      if (artifacts && deps.cleanupLogs !== false) void artifacts.cleanup().catch(() => undefined)
+      if (artifacts && deps.cleanupLogs !== false) logCleanup = artifacts.cleanup().catch(() => undefined)
 
       // 4. Points.
       if (points.safetyPreCheck.mode !== "off") registrations.push(...(await registerSafety(ctx, runtime, points.safetyPreCheck)))
@@ -184,7 +197,7 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
       if (points.reasoningBudget.mode !== "off") registrations.push(...(await registerReasoning(ctx, runtime, points.reasoningBudget)))
     }
   } catch {
-    await rollback()
+    await rollback().catch(() => undefined)
     throw new Error(JEV_SETUP_FAILED)
   }
 
@@ -195,10 +208,9 @@ export async function setupJev(ctx: Plugin.Context, options: JevOptions, log: Lo
     reasoningBudget: options.points.reasoningBudget.mode,
   })
 
-  let cleaned = false
-  return async () => {
-    if (cleaned) return
-    cleaned = true
-    await rollback()
-  }
+  let cleanup: Promise<void> | undefined
+  return () => cleanup ??= rollback().catch((error: unknown) => {
+    cleanup = undefined
+    throw error
+  })
 }

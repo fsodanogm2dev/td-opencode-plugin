@@ -3,7 +3,7 @@
  *
  *   bun scripts/build-extension-plugin.ts [--check]
  *
- * Bundles `src/index.ts` into `extension/plugin/index.js`, one ES module that default-exports `{ id, setup }`.
+ * Bundles `src/openchamber.ts` into `extension/plugin/index.js`, one ES module that default-exports `{ id, setup }`.
  * OpenChamber hands the folder to OpenCode, which imports it with nothing installed, so the bundle may import only
  * Node built-in modules. The catalog stays in `data/fuelix-models.json`; the bundle reads it from
  * `../../data/fuelix-models.json`, relative to its own URL, the same path the source uses.
@@ -16,7 +16,7 @@ import { builtinModules } from "node:module"
 import { join, resolve } from "node:path"
 
 const ROOT = resolve(import.meta.dir, "..")
-const ENTRY = join(ROOT, "src/index.ts")
+const ENTRY = join(ROOT, "src/openchamber.ts")
 const OUT_FILE = join(ROOT, "extension/plugin/index.js")
 
 const BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))

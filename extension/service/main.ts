@@ -7,8 +7,10 @@
  */
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { hostJevSettingsStore } from "../../src/jev/panel-settings-store.ts"
 import { createApp } from "./app.ts"
 import { createHttpServer } from "./http.ts"
+import { createJevSettingsService } from "./jev-settings.ts"
 import { createJevSummaryReader } from "./jev-summary.ts"
 import { nodeRuntime } from "./ports.ts"
 
@@ -25,6 +27,7 @@ const app = createApp({
   runtime: nodeRuntime(),
   root: join(home, ".td-opencode-plugin"),
   jevSummary: createJevSummaryReader(home, process.env.XDG_DATA_HOME),
+  jevSettings: createJevSettingsService(() => hostJevSettingsStore()),
   token,
   // Log fixed codes only. Never log tokens, paths, commands, or request bodies.
   log: (code) => console.error(`td-plugin service: ${code}`),

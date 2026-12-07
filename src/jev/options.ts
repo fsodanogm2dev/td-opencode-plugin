@@ -22,7 +22,7 @@
  * Invalid values fall back to defaults and add a warning, except an invalid credential source disables Jev.
  */
 
-import type { Env, JevMode } from "./types.ts"
+import { isJevCredentialSource, type Env, type JevCredentialSource, type JevMode } from "./types.ts"
 
 export const DEFAULT_JEV_BASE_URL = "https://typesafe-gateway.k8smos.telus.gizmos.run"
 export const PUBLIC_JEV_BASE_URL = "https://api.typesafe.ai"
@@ -78,7 +78,7 @@ export interface JevOptions {
   readonly enabled: boolean
   /** Jev model version or alias (`jev-latest`, `jev-preview`). */
   readonly model: string
-  readonly credentials: "typesafe" | "openchamber-classifier"
+  readonly credentials: JevCredentialSource
   /** TypeSafe origin without a path. Not used with OpenChamber classifier credentials. */
   readonly baseURL: string
   /** macOS Keychain service of the TypeSafe key. `false` disables the Keychain lookup. */
@@ -244,7 +244,7 @@ export function parseJevOptions(raw: unknown, env: Env, warnings: string[]): Jev
   }
 
   const classifier = root.credentials === "openchamber-classifier"
-  const validCredentials = classifier || root.credentials === undefined || root.credentials === "typesafe"
+  const validCredentials = root.credentials === undefined || isJevCredentialSource(root.credentials)
   if (!validCredentials) warnings.push('options.jev.credentials must be "typesafe" or "openchamber-classifier"; Jev is disabled')
   if (classifier && root.baseURL !== undefined) warnings.push("options.jev.baseURL is ignored with OpenChamber classifier credentials")
   if (classifier && root.keychainService !== undefined) warnings.push("options.jev.keychainService is ignored with OpenChamber classifier credentials")

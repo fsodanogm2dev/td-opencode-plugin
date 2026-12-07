@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.1 (beta), 2026-12-07
+
+### Added
+
+- The TD-Plugin extension's **Jev** tab can now configure Jev: set `off`, `shadow`, or `enforce` for skill pruning,
+  failed test/build output compression, and the reasoning budget, plus the credential source, and select **Save
+  settings**. Explicit `options.jev` in the OpenCode configuration still takes precedence, and the tab shows that.
+  Saved settings apply to reporting local plugin instances within about a second, without restarting OpenCode or
+  editing OpenCode configuration. See [Turn Jev on from OpenChamber](docs/jev.md#turn-jev-on-from-openchamber).
+
+### Fixed
+
+- The Jev tab reads savings and settings while its panel is on screen, without requiring browser focus and without
+  the browser's paint-visibility check, which can report a visible panel as hidden.
+
 ## 0.11.0 (beta), 2026-12-04
 
 ### Added

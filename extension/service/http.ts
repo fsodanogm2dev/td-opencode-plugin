@@ -1,13 +1,25 @@
 /** Loopback HTTP transport for the service app. Every request needs the bearer token. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import { JEV_SETTINGS_MAX_BYTES } from "../../src/jev/panel-settings-store.ts"
 import { ApiError } from "./contract.ts"
 import { MAX_BODY_BYTES, type App } from "./app.ts"
 
 function readBody(request: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
+    let settings = false
+    try {
+      settings = new URL(request.url ?? "/", "http://127.0.0.1").pathname === "/jev-settings"
+    } catch {
+      request.resume()
+      reject(new ApiError("INVALID_REQUEST"))
+      return
+    }
+    const limit = settings ? JEV_SETTINGS_MAX_BYTES : MAX_BODY_BYTES
+    const tooLarge = () => new ApiError(settings ? "JEV_SETTINGS_PAYLOAD_TOO_LARGE" : "PAYLOAD_TOO_LARGE")
     const declared = Number(request.headers["content-length"] ?? 0)
-    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-      reject(new ApiError("PAYLOAD_TOO_LARGE"))
+    if (Number.isFinite(declared) && declared > limit) {
+      request.resume()
+      reject(tooLarge())
       return
     }
     const chunks: Buffer[] = []
@@ -16,7 +28,7 @@ function readBody(request: IncomingMessage): Promise<string> {
     request.on("data", (chunk: Buffer) => {
       size += chunk.length
       if (overflow) return
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         // Keep draining so the 413 answer can still be sent.
         overflow = true
         chunks.length = 0
@@ -24,7 +36,7 @@ function readBody(request: IncomingMessage): Promise<string> {
       }
       chunks.push(chunk)
     })
-    request.on("end", () => (overflow ? reject(new ApiError("PAYLOAD_TOO_LARGE")) : resolve(Buffer.concat(chunks).toString("utf8"))))
+    request.on("end", () => (overflow ? reject(tooLarge()) : resolve(Buffer.concat(chunks).toString("utf8"))))
     request.on("error", () => reject(new ApiError("INVALID_REQUEST")))
   })
 }

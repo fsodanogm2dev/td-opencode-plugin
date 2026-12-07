@@ -43,7 +43,8 @@ export function createJevView(root: HTMLElement, locale: () => string) {
     h("p", "note", "Estimates count text Jev removed, at roughly four characters per token. Shadow runs and billed token counts are not included."),
     h("p", "meta", "The total can decrease as older records are replaced. Records on a different host or in a custom OpenCode data directory are not included."),
   )
-  root.append(header, live, notice, summary, stamp, scope)
+  const settings = h("section", "")
+  root.append(header, live, notice, summary, stamp, scope, settings)
 
   const render = (state: JevViewState) => {
     const data = state.kind === "ready" ? state.data : state.kind === "error" ? state.previous : null
@@ -95,5 +96,5 @@ export function createJevView(root: HTMLElement, locale: () => string) {
     time.textContent = date.format(Date.parse(data.updatedAt))
   }
 
-  return { render }
+  return { render, settings }
 }

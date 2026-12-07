@@ -10,6 +10,13 @@ export type ErrorCode =
   | "MODEL_CHECK_REQUEST_FAILED"
   | "JEV_DATA_LOCATION_UNSUPPORTED"
   | "JEV_READ_FAILED"
+  | "JEV_SETTINGS_LOCATION_UNSUPPORTED"
+  | "JEV_SETTINGS_RUNTIME_UNAVAILABLE"
+  | "JEV_SETTINGS_EXPLICIT_CONFIGURATION"
+  | "JEV_SETTINGS_READ_FAILED"
+  | "JEV_SETTINGS_WRITE_FAILED"
+  | "JEV_SETTINGS_PAYLOAD_TOO_LARGE"
+  | "JEV_SETTINGS_BUSY"
   | "INTERNAL_ERROR"
 
 const MESSAGES: Record<ErrorCode, string> = {
@@ -22,6 +29,13 @@ const MESSAGES: Record<ErrorCode, string> = {
   MODEL_CHECK_REQUEST_FAILED: "The model check request could not be written.",
   JEV_DATA_LOCATION_UNSUPPORTED: "The default private Jev data location is not available on this host.",
   JEV_READ_FAILED: "The Jev savings could not be read.",
+  JEV_SETTINGS_LOCATION_UNSUPPORTED: "The default Jev settings location is not available on this host.",
+  JEV_SETTINGS_RUNTIME_UNAVAILABLE: "No compatible OpenCode plugin instance has reported from this host.",
+  JEV_SETTINGS_EXPLICIT_CONFIGURATION: "OpenCode plugin options take precedence over the panel settings.",
+  JEV_SETTINGS_READ_FAILED: "The private Jev settings could not be read.",
+  JEV_SETTINGS_WRITE_FAILED: "The private Jev settings could not be saved.",
+  JEV_SETTINGS_PAYLOAD_TOO_LARGE: "The Jev settings request is larger than 512 bytes.",
+  JEV_SETTINGS_BUSY: "Another Jev settings write is in progress.",
   INTERNAL_ERROR: "The service failed unexpectedly.",
 }
 
@@ -35,6 +49,13 @@ const STATUS: Record<ErrorCode, number> = {
   MODEL_CHECK_REQUEST_FAILED: 500,
   JEV_DATA_LOCATION_UNSUPPORTED: 422,
   JEV_READ_FAILED: 503,
+  JEV_SETTINGS_LOCATION_UNSUPPORTED: 422,
+  JEV_SETTINGS_RUNTIME_UNAVAILABLE: 503,
+  JEV_SETTINGS_EXPLICIT_CONFIGURATION: 409,
+  JEV_SETTINGS_READ_FAILED: 503,
+  JEV_SETTINGS_WRITE_FAILED: 503,
+  JEV_SETTINGS_PAYLOAD_TOO_LARGE: 413,
+  JEV_SETTINGS_BUSY: 409,
   INTERNAL_ERROR: 503,
 }
 

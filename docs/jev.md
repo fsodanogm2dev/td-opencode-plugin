@@ -9,11 +9,26 @@ organization's data policy before enabling it on company projects.
 
 ## Enable
 
-The combined OpenChamber package uses default options, so Jev remains disabled there. To enable Jev with custom
-options, use the standalone plugin and the extension-only folder described in
-[the installation guide](../README.md#standalone-opencode-plugin). Do not load the bundled and standalone plugin
-at the same time. The status panel reports FueliX. Its **Jev** tab shows estimated token savings from applied Jev
-enforce decisions, and Jev observations remain in the plugin's separate telemetry file.
+The combined OpenChamber package uses default options, so Jev remains disabled there until you turn it on. Do not load
+the bundled and standalone plugin at the same time.
+
+### Turn Jev on from OpenChamber
+
+The extension's **Jev** tab has a settings section. Choose a mode for skill pruning, failed test/build output
+compression, and the reasoning budget, pick the credential source, and select **Save settings**. The values default to
+**Off**, so saving a mode is an explicit opt-in.
+
+When `options.jev` is present in the OpenCode configuration, it takes full precedence and the tab shows
+**Managed in OpenCode configuration**; the panel cannot override it. When `options.jev` is absent, the extension writes
+a private settings file under `~/.td-opencode-plugin` and the reporting local plugin instances apply it within about a
+second, without restarting OpenCode and without editing any OpenCode configuration. Settings do not take effect when
+the OpenCode server and the extension run on different hosts or homes; the tab then reports that local application is
+unconfirmed.
+
+To enable Jev with custom options instead, use the standalone plugin and the extension-only folder described in
+[the installation guide](../README.md#standalone-opencode-plugin). The status panel reports FueliX. Its **Jev** tab
+shows estimated token savings from applied Jev enforce decisions, and Jev observations remain in the plugin's separate
+telemetry file.
 
 ### Use a TypeSafe key
 
@@ -28,7 +43,7 @@ Add `jev` to the options of your existing plugin entry, as in this example:
 
 ```jsonc
 {
-  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.11.0",
+  "package": "github:fsodanogm2dev/td-opencode-plugin#v0.11.1",
   "options": {
     "jev": { "enabled": true, "model": "jev-1.14.0" }
   }
