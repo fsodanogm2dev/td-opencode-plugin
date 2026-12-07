@@ -1,6 +1,6 @@
 {
   "name": "td-opencode-plugin-status",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "private": true,
   "description": "OpenChamber extension for td-opencode-plugin: plugin setup report and manual model check.",
   "license": "UNLICENSED",

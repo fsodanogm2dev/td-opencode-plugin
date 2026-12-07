@@ -39,10 +39,10 @@ Use OpenChamber 2.7.0 or later on web or desktop. Mobile and VS Code do not load
 In **Settings → Extensions**, add:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.11.1
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.11.2
 ```
 
-The pinned v0.11.1 release requests report access, a local service for model-check requests, and **Add a plugin to
+The pinned v0.11.2 release requests report access, a local service for model-check requests, and **Add a plugin to
 OpenCode**. OpenChamber loads the plugin and **TD-Plugin extension** from one package. Execution guards live in a
 separate extension, so this package does not request guard permissions. The plugin uses its default options.
 
