@@ -17,7 +17,6 @@ import { redactJson } from "./redact.ts"
 import type {
   JevAnswer,
   JevClient,
-  JevDecision,
   JevDecisionData,
   JevErrorCode,
   JevFailure,
@@ -333,15 +332,16 @@ export function createJevClient(options: JevClientOptions): JevClient {
         release = await semaphore.acquire(controller.signal)
         if (!release) return fail("busy")
         const response = await abortable(
-          Promise.resolve().then(() =>
-            fetchFn(endpoint, {
+          Promise.resolve().then(() => {
+            controller.signal.throwIfAborted()
+            return fetchFn(endpoint, {
               method: "POST",
               headers: { Authorization: `Bearer ${credential.key}`, "Content-Type": "application/json", Accept: "application/json" },
               body,
               signal: controller.signal,
               redirect: "error",
-            }),
-          ),
+            })
+          }),
           controller.signal,
         )
         if (!response.ok) {
@@ -426,7 +426,10 @@ export function createJevClient(options: JevClientOptions): JevClient {
     calls.add(abort)
     try {
       const resolved = await abortable(
-        Promise.resolve().then(() => options.keys.resolve()),
+        Promise.resolve().then(() => {
+          call.signal.throwIfAborted()
+          return options.keys.resolve()
+        }),
         call.signal,
       ).catch(() => undefined)
       // A key that arrives after the deadline, a caller abort, or a dispose starts nothing.

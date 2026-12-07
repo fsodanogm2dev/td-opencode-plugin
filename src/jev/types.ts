@@ -7,6 +7,12 @@ export type Env = Readonly<Record<string, string | undefined>>
 /** `off` does nothing. `shadow` evaluates and records but changes nothing. `enforce` applies the decision. */
 export type JevMode = "off" | "shadow" | "enforce"
 
+export type JevCredentialSource = "typesafe" | "openchamber-classifier"
+
+export function isJevCredentialSource(value: unknown): value is JevCredentialSource {
+  return value === "typesafe" || value === "openchamber-classifier"
+}
+
 export const JEV_POINT_NAMES = ["safetyPreCheck", "testCompression", "skillPruning", "reasoningBudget"] as const
 export type JevPointName = (typeof JEV_POINT_NAMES)[number]
 
@@ -23,6 +29,8 @@ export type JevKey = {
 /** Resolves a Jev credential. Returns `undefined` when none is available. Never throws. */
 export interface JevKeyProvider {
   resolve(): Promise<JevKey | undefined>
+  /** Drops cached values and stops pending provider work when the owning runtime is disposed. */
+  dispose?(): void
 }
 
 // -- Questions -------------------------------------------------------------------------------------------------

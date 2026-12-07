@@ -233,6 +233,7 @@ export function createJevRuntime(input: JevRuntimeInput): JevRuntime {
   const lifecycle = new AbortController()
   const tasks = createTaskTracker(input.maxTasks ?? 8)
   const now = input.now ?? Date.now
+  const writes = new Set<Promise<string>>()
   let disposed = false
   /** `undefined` when the key could not be resolved in time or the runtime was disposed. No key gives `[]`. */
   const resolveSecrets = async (): Promise<readonly string[] | undefined> => {
@@ -278,7 +279,9 @@ export function createJevRuntime(input: JevRuntimeInput): JevRuntime {
       // Without the literal key, an opaque key could reach the file. A failed resolution therefore writes nothing.
       const resolved = await resolveSecrets()
       if (resolved === undefined || disposed) throw new Error("secrets unavailable")
-      return artifacts.writeLog(sessionID, callID, content, { secrets: resolved })
+      const write = artifacts.writeLog(sessionID, callID, content, { secrets: resolved })
+      writes.add(write)
+      try { return await write } finally { writes.delete(write) }
     },
     async modelVariants(model, signal) {
       const listModels = input.listModels
@@ -307,6 +310,9 @@ export function createJevRuntime(input: JevRuntimeInput): JevRuntime {
       } catch {
         // Nothing to do.
       }
+      try { input.keys.dispose?.() } catch { /* Never block cleanup on a credential provider. */ }
+      // The store cannot abort an atomic file operation already started. Drain it before acknowledging reconfiguration.
+      await Promise.allSettled(writes)
       try {
         await input.telemetry.dispose()
       } catch {

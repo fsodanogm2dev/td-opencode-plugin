@@ -35,7 +35,7 @@ export interface PluginSteps {
 
 const defaultSteps: PluginSteps = { setupFuelix, setupJev, statusReport: createFileStatusWriter }
 
-export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
+export function createPlugin(steps: PluginSteps = defaultSteps, jevSetup: typeof setupJev = steps.setupJev): Plugin.Plugin {
   return {
     id: PLUGIN_ID,
     async setup(ctx) {
@@ -60,7 +60,7 @@ export function createPlugin(steps: PluginSteps = defaultSteps): Plugin.Plugin {
       // Jev is independent of FueliX. Its error text is never logged, because it could carry
       // TypeSafe data.
       try {
-        cleanups.push(await steps.setupJev(ctx, options.jev, log))
+        cleanups.push(await jevSetup(ctx, options.jev, log))
       } catch {
         log.error("Jev setup failed")
       }

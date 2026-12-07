@@ -1,10 +1,332 @@
 // service/main.ts
-import { homedir } from "node:os";
-import { join as join3 } from "node:path";
+import { homedir as homedir2 } from "node:os";
+import { join as join4 } from "node:path";
+
+// ../src/jev/panel-settings-store.ts
+import { randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, opendir, rename, unlink } from "node:fs/promises";
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join, parse, resolve, sep } from "node:path";
+
+// ../src/jev/types.ts
+function isJevCredentialSource(value) {
+  return value === "typesafe" || value === "openchamber-classifier";
+}
+
+// ../src/jev/panel-settings.ts
+var POINTS = ["skillPruning", "testCompression", "reasoningBudget"];
+var PANEL_JEV_OFF = Object.freeze({
+  credentials: "typesafe",
+  skillPruning: "off",
+  testCompression: "off",
+  reasoningBudget: "off"
+});
+function exactRecord(value, keys) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+function parsePanelJevSettings(value) {
+  if (!exactRecord(value, ["credentials", ...POINTS]))
+    return;
+  const { credentials, skillPruning, testCompression, reasoningBudget } = value;
+  const mode = (value2) => value2 === "off" || value2 === "shadow" || value2 === "enforce";
+  if (isJevCredentialSource(credentials) && mode(skillPruning) && mode(testCompression) && mode(reasoningBudget)) {
+    return { credentials, skillPruning, testCompression, reasoningBudget };
+  }
+}
+
+// ../src/jev/panel-settings-store.ts
+var SETTINGS = "jev-settings.json";
+var RUNTIME = "jev-settings-runtime";
+var JEV_SETTINGS_MAX_BYTES = 512;
+var LEASE_MS = 15000;
+var STALE_MS = 60000;
+var MAX_ENTRIES = 256;
+var ID = /^[0-9a-f]{32}$/;
+var LEASE_FILE = /^([0-9a-f]{32})\.json$/;
+var TEMP_FILE = /^\.jev-settings-[0-9a-f]{32}\.tmp$/;
+var { O_NOFOLLOW, O_NONBLOCK, O_RDONLY, O_WRONLY, O_CREAT, O_EXCL } = constants;
+var utf8 = new TextDecoder("utf-8", { fatal: true });
+
+class JevSettingsLocationError extends Error {
+}
+var DEFAULT = Object.freeze({ revision: "default", settings: PANEL_JEV_OFF });
+var newJevSettingsId = () => randomBytes(16).toString("hex");
+function supportedJevSettingsHome(home, accountHome, env) {
+  if (!isAbsolute(home) || home.includes("\x00") || resolve(home) !== home || home === parse(home).root || home !== accountHome)
+    return false;
+  const defaults = {
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_CACHE_HOME: join(home, ".cache")
+  };
+  return Object.entries(defaults).every(([key, path]) => !env[key] || env[key] === path);
+}
+function hostJevSettingsStore(env = process.env) {
+  const home = homedir();
+  try {
+    const account = userInfo();
+    if (process.getuid?.() !== account.uid || !supportedJevSettingsHome(home, account.homedir, env))
+      throw new Error;
+    return createJevSettingsStore({ home, uid: account.uid });
+  } catch {
+    throw new JevSettingsLocationError;
+  }
+}
+var realFs = { lstat, mkdir, open, opendir, rename, unlink };
+var errno = (error) => error?.code;
+var unsafe = () => new Error("Unsafe Jev settings storage");
+var same = (a, b) => a.ino === b.ino && a.dev === b.dev;
+var unchanged = (a, b) => same(a, b) && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+var validPid = (pid) => typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 && pid <= 2147483647;
+function processExists(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function createJevSettingsStore({
+  home,
+  uid,
+  fs = realFs,
+  now = Date.now,
+  id = newJevSettingsId,
+  pid = process.pid,
+  isAlive = processExists
+}) {
+  if (!supportedJevSettingsHome(home, home, {}) || !Number.isSafeInteger(uid) || uid < 0 || !O_NOFOLLOW || !O_NONBLOCK) {
+    throw new JevSettingsLocationError;
+  }
+  const root = join(home, ".td-opencode-plugin");
+  const runtime = join(root, RUNTIME);
+  const statIfPresent = async (path) => {
+    try {
+      return await fs.lstat(path);
+    } catch (error) {
+      if (errno(error) !== "ENOENT")
+        throw error;
+    }
+  };
+  const checkFile = (stat) => {
+    if (!stat.isFile() || stat.uid !== uid || stat.nlink !== 1 || (stat.mode & 3711) !== 0 || stat.size > JEV_SETTINGS_MAX_BYTES)
+      throw unsafe();
+    return stat;
+  };
+  async function directories(directory, make) {
+    let path = parse(directory).root;
+    const paths = [path, ...directory.slice(path.length).split(sep).map((part) => path = join(path, part))];
+    const checked = [];
+    for (const current of paths) {
+      const privateDir = current === root || current === runtime;
+      let stat = await statIfPresent(current);
+      if (!stat && make && privateDir) {
+        try {
+          await fs.mkdir(current, { mode: 448 });
+        } catch (error) {
+          if (errno(error) !== "EEXIST")
+            throw error;
+        }
+        stat = await fs.lstat(current);
+      }
+      if (!stat && privateDir)
+        return;
+      if (!stat || !stat.isDirectory() || (privateDir ? stat.uid !== uid || (stat.mode & 3647) !== 0 : stat.uid !== uid && stat.uid !== 0 || current === home && stat.uid !== uid || (stat.mode & 18) !== 0 && !(stat.uid === 0 && (stat.mode & 512) !== 0)))
+        throw unsafe();
+      checked.push([current, stat]);
+    }
+    return checked;
+  }
+  async function confirm(dirs) {
+    for (const [path, before] of dirs) {
+      const after = await fs.lstat(path);
+      if (!same(before, after) || after.mode !== before.mode || after.uid !== before.uid)
+        throw unsafe();
+    }
+  }
+  async function readChecked(path, dirs) {
+    for (let attempt = 0;attempt < 2; attempt++) {
+      const before = await statIfPresent(path);
+      if (!before) {
+        await confirm(dirs);
+        return;
+      }
+      checkFile(before);
+      let file;
+      try {
+        file = await fs.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      } catch (error) {
+        if (errno(error) === "ENOENT")
+          continue;
+        throw error;
+      }
+      try {
+        const opened = await file.stat();
+        if (opened.nlink === 0)
+          continue;
+        checkFile(opened);
+        if (!unchanged(before, opened))
+          continue;
+        await confirm(dirs);
+        const buffer = Buffer.alloc(JEV_SETTINGS_MAX_BYTES + 1);
+        let length = 0;
+        while (length < buffer.length) {
+          const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
+          if (bytesRead === 0)
+            break;
+          length += bytesRead;
+        }
+        const after = await file.stat();
+        if (after.nlink === 0)
+          continue;
+        checkFile(after);
+        if (!unchanged(opened, after) || length !== opened.size)
+          continue;
+        await confirm(dirs);
+        return JSON.parse(utf8.decode(buffer.subarray(0, length)));
+      } finally {
+        await file.close();
+      }
+    }
+    throw unsafe();
+  }
+  async function write(directory, name, data, durable) {
+    const dirs = await directories(directory, true);
+    if (!dirs)
+      throw unsafe();
+    const target = join(directory, name);
+    const nonce = id();
+    if (!ID.test(nonce))
+      throw unsafe();
+    const temp = join(directory, `.jev-settings-${nonce}.tmp`);
+    let created = false;
+    try {
+      const file = await fs.open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 384);
+      created = true;
+      try {
+        checkFile(await file.stat());
+        await file.writeFile(JSON.stringify(data), "utf8");
+        if (durable)
+          await file.sync();
+      } finally {
+        await file.close();
+      }
+      const existing = await statIfPresent(target);
+      if (existing)
+        checkFile(existing);
+      await confirm(dirs);
+      await fs.rename(temp, target);
+      created = false;
+    } finally {
+      if (created)
+        await confirm(dirs).then(() => fs.unlink(temp)).catch(() => {
+          return;
+        });
+    }
+  }
+  const leasePath = (leaseId) => {
+    if (!ID.test(leaseId))
+      throw unsafe();
+    return `${leaseId}.json`;
+  };
+  return {
+    async read() {
+      const dirs = await directories(root, false);
+      if (!dirs)
+        return DEFAULT;
+      const value = await readChecked(join(root, SETTINGS), dirs);
+      if (value === undefined)
+        return DEFAULT;
+      if (!exactRecord(value, ["version", "revision", "settings"]) || value.version !== 1 || typeof value.revision !== "string" || !ID.test(value.revision))
+        throw unsafe();
+      const settings = parsePanelJevSettings(value.settings);
+      if (!settings)
+        throw unsafe();
+      return { revision: value.revision, settings };
+    },
+    async save(value) {
+      const settings = parsePanelJevSettings(value);
+      const revision = id();
+      if (!settings || !ID.test(revision))
+        throw unsafe();
+      const snapshot = { revision, settings };
+      await write(root, SETTINGS, { version: 1, ...snapshot }, true);
+      return snapshot;
+    },
+    async leases() {
+      const dirs = await directories(runtime, false);
+      if (!dirs)
+        return [];
+      const directory = await fs.opendir(runtime);
+      try {
+        await confirm(dirs);
+        const leases = [];
+        const time = now();
+        for (let count = 0;; count++) {
+          const entry = await directory.read();
+          if (!entry)
+            break;
+          if (count >= MAX_ENTRIES)
+            throw unsafe();
+          if (!LEASE_FILE.test(entry.name) && !TEMP_FILE.test(entry.name))
+            continue;
+          const path = join(runtime, entry.name);
+          const stat = await statIfPresent(path);
+          if (!stat)
+            continue;
+          checkFile(stat);
+          if (time - stat.mtimeMs > STALE_MS) {
+            await confirm(dirs);
+            const current = await statIfPresent(path);
+            if (current && unchanged(stat, checkFile(current))) {
+              await fs.unlink(path).catch((error) => {
+                if (errno(error) !== "ENOENT")
+                  throw error;
+              });
+            }
+            continue;
+          }
+          if (!LEASE_FILE.test(entry.name))
+            continue;
+          const value = await readChecked(path, dirs);
+          if (value === undefined)
+            continue;
+          if (!exactRecord(value, ["version", "at", "pid", "revision", "source"]) || value.version !== 1 || !validPid(value.pid) || !Number.isSafeInteger(value.at) || typeof value.at !== "number" || !(value.source === "explicit" && value.revision === null || value.source === "panel" && (value.revision === null || value.revision === "default" || typeof value.revision === "string" && ID.test(value.revision))))
+            throw unsafe();
+          if (value.at <= time && time - value.at < LEASE_MS && isAlive(value.pid)) {
+            leases.push({ revision: value.revision, source: value.source });
+          }
+        }
+        await confirm(dirs);
+        return leases;
+      } finally {
+        await directory.close();
+      }
+    },
+    publish: (leaseId, state) => write(runtime, leasePath(leaseId), { version: 1, ...state, at: now(), pid }, false),
+    async remove(leaseId) {
+      const path = join(runtime, leasePath(leaseId));
+      const dirs = await directories(runtime, false);
+      if (!dirs)
+        return;
+      const stat = await statIfPresent(path);
+      if (!stat)
+        return;
+      checkFile(stat);
+      await confirm(dirs);
+      await fs.unlink(path).catch((error) => {
+        if (errno(error) !== "ENOENT")
+          throw error;
+      });
+    }
+  };
+}
 
 // service/app.ts
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { join as join2 } from "node:path";
+import { createHash, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { join as join3 } from "node:path";
 
 // service/contract.ts
 var MESSAGES = {
@@ -17,6 +339,13 @@ var MESSAGES = {
   MODEL_CHECK_REQUEST_FAILED: "The model check request could not be written.",
   JEV_DATA_LOCATION_UNSUPPORTED: "The default private Jev data location is not available on this host.",
   JEV_READ_FAILED: "The Jev savings could not be read.",
+  JEV_SETTINGS_LOCATION_UNSUPPORTED: "The default Jev settings location is not available on this host.",
+  JEV_SETTINGS_RUNTIME_UNAVAILABLE: "No compatible OpenCode plugin instance has reported from this host.",
+  JEV_SETTINGS_EXPLICIT_CONFIGURATION: "OpenCode plugin options take precedence over the panel settings.",
+  JEV_SETTINGS_READ_FAILED: "The private Jev settings could not be read.",
+  JEV_SETTINGS_WRITE_FAILED: "The private Jev settings could not be saved.",
+  JEV_SETTINGS_PAYLOAD_TOO_LARGE: "The Jev settings request is larger than 512 bytes.",
+  JEV_SETTINGS_BUSY: "Another Jev settings write is in progress.",
   INTERNAL_ERROR: "The service failed unexpectedly."
 };
 var STATUS = {
@@ -29,6 +358,13 @@ var STATUS = {
   MODEL_CHECK_REQUEST_FAILED: 500,
   JEV_DATA_LOCATION_UNSUPPORTED: 422,
   JEV_READ_FAILED: 503,
+  JEV_SETTINGS_LOCATION_UNSUPPORTED: 422,
+  JEV_SETTINGS_RUNTIME_UNAVAILABLE: 503,
+  JEV_SETTINGS_EXPLICIT_CONFIGURATION: 409,
+  JEV_SETTINGS_READ_FAILED: 503,
+  JEV_SETTINGS_WRITE_FAILED: 503,
+  JEV_SETTINGS_PAYLOAD_TOO_LARGE: 413,
+  JEV_SETTINGS_BUSY: 409,
   INTERNAL_ERROR: 503
 };
 
@@ -44,14 +380,14 @@ class ApiError extends Error {
 }
 
 // service/jev-summary.ts
-import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { isAbsolute, join, parse, resolve, sep } from "node:path";
+import { constants as constants2 } from "node:fs";
+import { lstat as lstat2, open as open2 } from "node:fs/promises";
+import { isAbsolute as isAbsolute2, join as join2, parse as parse2, resolve as resolve2, sep as sep2 } from "node:path";
 var JEV_FILE_LIMIT = 5 * 1024 * 1024;
 var MAX_ROW_BYTES = 2048;
 var MAX_ROW_COUNT = 1e9;
 var FILES = ["telemetry.jsonl.1", "telemetry.jsonl"];
-var utf8 = new TextDecoder("utf-8", { fatal: true });
+var utf82 = new TextDecoder("utf-8", { fatal: true });
 
 class JevDataLocationError extends Error {
 }
@@ -81,7 +417,7 @@ function addRows(bytes, totals) {
     }
     let source;
     try {
-      source = JSON.parse(utf8.decode(rowBytes));
+      source = JSON.parse(utf82.decode(rowBytes));
     } catch {
       totals.incomplete = true;
       continue;
@@ -104,7 +440,7 @@ function addRows(bytes, totals) {
 }
 async function statIfPresent(path) {
   try {
-    return await lstat(path);
+    return await lstat2(path);
   } catch (error) {
     if (error.code === "ENOENT")
       return;
@@ -123,10 +459,10 @@ function checkedFile(stat, uid) {
   return stat;
 }
 function ancestorPaths(root) {
-  const base = parse(root).root;
+  const base = parse2(root).root;
   const paths = [base];
-  for (const segment of root.slice(base.length).split(sep))
-    paths.push(join(paths.at(-1), segment));
+  for (const segment of root.slice(base.length).split(sep2))
+    paths.push(join2(paths.at(-1), segment));
   return paths;
 }
 async function directories(paths, uid) {
@@ -147,7 +483,7 @@ async function directories(paths, uid) {
 async function readFile(path, expected, uid, checkDirectories, totals) {
   let handle;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    handle = await open2(path, constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK);
   } catch (error) {
     if (error.code === "ENOENT")
       throw new SnapshotChanged;
@@ -187,7 +523,7 @@ async function scan(paths, root, uid) {
     if (!after2 || !dirs.every((before2, i) => sameFile(before2, after2[i])))
       throw new SnapshotChanged;
   };
-  const names = FILES.map((name) => join(root, name));
+  const names = FILES.map((name) => join2(root, name));
   const snapshot = () => Promise.all(names.map(async (name) => checkedFile(await statIfPresent(name), uid)));
   const before = await snapshot();
   if (before[0] && sameFile(before[0], before[1]))
@@ -205,16 +541,16 @@ async function scan(paths, root, uid) {
   return totals;
 }
 function createJevSummaryReader(home, xdgDataHome, now = Date.now) {
-  const defaultData = join(home, ".local", "share");
-  const defaultRoot = join(defaultData, "td-opencode-plugin", "jev");
+  const defaultData = join2(home, ".local", "share");
+  const defaultRoot = join2(defaultData, "td-opencode-plugin", "jev");
   const paths = ancestorPaths(defaultRoot);
   let inFlight = null;
   const read = async () => {
-    if (xdgDataHome && !xdgDataHome.includes("\x00") && isAbsolute(xdgDataHome) && resolve(xdgDataHome) !== defaultData) {
+    if (xdgDataHome && !xdgDataHome.includes("\x00") && isAbsolute2(xdgDataHome) && resolve2(xdgDataHome) !== defaultData) {
       throw new JevDataLocationError;
     }
     const uid = process.getuid?.();
-    if (!isAbsolute(home) || home.includes("\x00") || uid === undefined || !constants.O_NOFOLLOW || !constants.O_NONBLOCK) {
+    if (!isAbsolute2(home) || home.includes("\x00") || uid === undefined || !constants2.O_NOFOLLOW || !constants2.O_NONBLOCK) {
       throw new JevDataLocationError;
     }
     let totals;
@@ -268,7 +604,7 @@ function onlyKeys(record, allowed) {
 }
 var MODEL_CHECK_VERSION = 1;
 function newRequestId() {
-  return randomBytes(16).toString("base64url");
+  return randomBytes2(16).toString("base64url");
 }
 function createApp(options) {
   const { runtime, root, token } = options;
@@ -278,9 +614,9 @@ function createApp(options) {
     const requestId = (options.requestId ?? newRequestId)();
     const requestedAt = new Date(runtime.now()).toISOString();
     const text = JSON.stringify({ version: MODEL_CHECK_VERSION, requestId, requestedAt });
-    const dir = join2(root, "requests");
-    const target = join2(dir, "model-check.json");
-    const temporary = join2(dir, `.model-check.${runtime.token()}.tmp`);
+    const dir = join3(root, "requests");
+    const target = join3(dir, "model-check.json");
+    const temporary = join3(dir, `.model-check.${runtime.token()}.tmp`);
     try {
       await runtime.fs.mkdirp(dir, 448);
       try {
@@ -309,6 +645,33 @@ function createApp(options) {
     if (pathname === "/model-check") {
       allowed("POST");
       return requestModelCheck(request.body);
+    }
+    if (pathname === "/jev-settings") {
+      allowed("GET", "POST");
+      if (url.search || url.hash)
+        throw new ApiError("INVALID_REQUEST");
+      if (method === "GET") {
+        if (request.body !== null || request.headers["transfer-encoding"] !== undefined || request.headers["content-length"] !== undefined && request.headers["content-length"] !== "0") {
+          throw new ApiError("INVALID_REQUEST");
+        }
+        if (!options.jevSettings)
+          throw new ApiError("JEV_SETTINGS_LOCATION_UNSUPPORTED");
+        return { status: 200, body: { ok: true, data: await options.jevSettings.read() } };
+      }
+      const contentType = request.headers["content-type"];
+      if (request.body === null || contentType !== undefined && contentType.split(";", 1)[0]?.trim().toLowerCase() !== "application/json") {
+        throw new ApiError("INVALID_REQUEST");
+      }
+      if (Buffer.byteLength(request.body, "utf8") > JEV_SETTINGS_MAX_BYTES)
+        throw new ApiError("JEV_SETTINGS_PAYLOAD_TOO_LARGE");
+      const parsed = parseJsonObject(request.body);
+      const settings = parsePanelJevSettings(parsed);
+      if (!settings || request.body.match(/"(?:[^"\\]|\\.)*"\s*:/gu)?.length !== Object.keys(settings).length) {
+        throw new ApiError("INVALID_REQUEST");
+      }
+      if (!options.jevSettings)
+        throw new ApiError("JEV_SETTINGS_LOCATION_UNSUPPORTED");
+      return { status: 202, body: { ok: true, data: await options.jevSettings.save(settings) } };
     }
     if (pathname === "/jev-summary") {
       allowed("GET");
@@ -353,10 +716,21 @@ function createApp(options) {
 // service/http.ts
 import { createServer } from "node:http";
 function readBody(request) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
+    let settings = false;
+    try {
+      settings = new URL(request.url ?? "/", "http://127.0.0.1").pathname === "/jev-settings";
+    } catch {
+      request.resume();
+      reject(new ApiError("INVALID_REQUEST"));
+      return;
+    }
+    const limit = settings ? JEV_SETTINGS_MAX_BYTES : MAX_BODY_BYTES;
+    const tooLarge = () => new ApiError(settings ? "JEV_SETTINGS_PAYLOAD_TOO_LARGE" : "PAYLOAD_TOO_LARGE");
     const declared = Number(request.headers["content-length"] ?? 0);
-    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-      reject(new ApiError("PAYLOAD_TOO_LARGE"));
+    if (Number.isFinite(declared) && declared > limit) {
+      request.resume();
+      reject(tooLarge());
       return;
     }
     const chunks = [];
@@ -366,14 +740,14 @@ function readBody(request) {
       size += chunk.length;
       if (overflow)
         return;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         overflow = true;
         chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
-    request.on("end", () => overflow ? reject(new ApiError("PAYLOAD_TOO_LARGE")) : resolve2(Buffer.concat(chunks).toString("utf8")));
+    request.on("end", () => overflow ? reject(tooLarge()) : resolve3(Buffer.concat(chunks).toString("utf8")));
     request.on("error", () => reject(new ApiError("INVALID_REQUEST")));
   });
 }
@@ -418,12 +792,65 @@ function createHttpServer(app) {
   return server;
 }
 
+// service/jev-settings.ts
+function createJevSettingsService(getStore) {
+  let reading;
+  let saving = false;
+  const rethrow = (error, fallback) => {
+    if (error instanceof ApiError)
+      throw error;
+    throw new ApiError(error instanceof JevSettingsLocationError ? "JEV_SETTINGS_LOCATION_UNSUPPORTED" : fallback);
+  };
+  async function inspect() {
+    try {
+      const store = getStore();
+      const before = await store.read();
+      const leases = await store.leases();
+      const desired = await store.read();
+      const managed = leases.filter((lease) => lease.source === "panel");
+      const connected = managed.length > 0;
+      const explicit = !connected && leases.some((lease) => lease.source === "explicit");
+      const applied = before.revision === desired.revision && connected && managed.every((lease) => lease.revision === desired.revision);
+      const view = {
+        settings: desired.settings,
+        status: explicit ? "explicit-configuration" : applied ? "applied" : "unknown"
+      };
+      return { store, view, connected };
+    } catch (error) {
+      return rethrow(error, "JEV_SETTINGS_READ_FAILED");
+    }
+  }
+  return {
+    read: () => reading ??= inspect().then(({ view }) => view).finally(() => {
+      reading = undefined;
+    }),
+    async save(settings) {
+      if (saving)
+        throw new ApiError("JEV_SETTINGS_BUSY");
+      saving = true;
+      try {
+        const { store, view, connected } = await inspect();
+        if (view.status === "explicit-configuration")
+          throw new ApiError("JEV_SETTINGS_EXPLICIT_CONFIGURATION");
+        if (!connected)
+          throw new ApiError("JEV_SETTINGS_RUNTIME_UNAVAILABLE");
+        const saved = await store.save(settings);
+        return { settings: saved.settings, status: "unknown" };
+      } catch (error) {
+        return rethrow(error, "JEV_SETTINGS_WRITE_FAILED");
+      } finally {
+        saving = false;
+      }
+    }
+  };
+}
+
 // service/ports.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { constants as constants2, promises as fsp } from "node:fs";
+import { randomBytes as randomBytes3 } from "node:crypto";
+import { constants as constants3, promises as fsp } from "node:fs";
 var nodeFs = {
   async writeNew(path, text, mode) {
-    const handle = await fsp.open(path, constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL, mode);
+    const handle = await fsp.open(path, constants3.O_WRONLY | constants3.O_CREAT | constants3.O_EXCL, mode);
     try {
       await handle.writeFile(text, "utf8");
       await handle.sync();
@@ -445,7 +872,7 @@ function nodeRuntime() {
   return {
     fs: nodeFs,
     now: () => Date.now(),
-    token: () => randomBytes2(12).toString("hex")
+    token: () => randomBytes3(12).toString("hex")
   };
 }
 
@@ -456,11 +883,12 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535 || !token) {
   console.error("td-plugin service: OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN are required");
   process.exit(1);
 }
-var home = homedir();
+var home = homedir2();
 var app = createApp({
   runtime: nodeRuntime(),
-  root: join3(home, ".td-opencode-plugin"),
+  root: join4(home, ".td-opencode-plugin"),
   jevSummary: createJevSummaryReader(home, process.env.XDG_DATA_HOME),
+  jevSettings: createJevSettingsService(() => hostJevSettingsStore()),
   token,
   log: (code) => console.error(`td-plugin service: ${code}`)
 });

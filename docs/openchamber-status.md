@@ -17,8 +17,11 @@ A second tab, **Jev**, shows estimated token savings from applied Jev enforce de
 skill pruning. The estimate sums the character difference Jev reported, at roughly four characters per token.
 Reasoning enforcement is excluded, because it has no character difference to measure. The figure is not a billed
 token count and not a lifetime total. It covers only the extension host's default OpenCode data directory; records on
-another host or in a custom data directory are excluded. The tab reads the plugin's live telemetry while it is visible
-and does not change plugin configuration.
+another host or in a custom data directory are excluded. The tab reads the plugin's live telemetry while it is open.
+OpenChamber can keep the panel mounted when hidden, so reads can continue until the panel is unloaded or the browser
+window is hidden. The tab's settings section can turn Jev's skill pruning, failed test/build output compression, and
+reasoning budget on, off, or into shadow mode when `options.jev` is absent from the OpenCode configuration; explicit
+OpenCode options win and the tab says so. See [Turn Jev on from OpenChamber](jev.md#turn-jev-on-from-openchamber).
 
 Each setting under **What the plugin set up** includes a short explanation below its recorded value. These explain
 the credential source, request authentication, automatic checks, model types, provider activation, shell key protection,
@@ -36,10 +39,10 @@ Use OpenChamber 2.7.0 or later on web or desktop. Mobile and VS Code do not load
 In **Settings → Extensions**, add:
 
 ```text
-https://github.com/fsodanogm2dev/td-opencode-plugin#v0.11.0
+https://github.com/fsodanogm2dev/td-opencode-plugin#v0.11.1
 ```
 
-The pinned v0.11.0 release requests report access, a local service for model-check requests, and **Add a plugin to
+The pinned v0.11.1 release requests report access, a local service for model-check requests, and **Add a plugin to
 OpenCode**. OpenChamber loads the plugin and **TD-Plugin extension** from one package. Execution guards live in a
 separate extension, so this package does not request guard permissions. The plugin uses its default options.
 

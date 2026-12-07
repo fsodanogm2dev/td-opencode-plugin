@@ -112,30 +112,38 @@ export function createJevPoller(options: {
   }
 }
 
-/** The host may keep the sandboxed frame mounted and hide it with CSS, without a page visibility event. */
+/** The host may keep the sandboxed frame mounted without a page visibility event. */
 export type ObservePanel = (root: HTMLElement, change: (visible: boolean) => void) => () => void
 export const observePanel: ObservePanel = (root, change) => {
   const win = root.ownerDocument.defaultView
   if (!win) return () => {}
-  type VisibilityOptions = IntersectionObserverInit & { trackVisibility: boolean; delay: number }
-  const tracksPaint = typeof win.IntersectionObserverEntry !== "undefined" && "isVisible" in win.IntersectionObserverEntry.prototype
-  let intersects = false
-  const emit = () => change(intersects && (tracksPaint || win.document.hasFocus()))
-  const observer = typeof win.IntersectionObserver === "function" ? new win.IntersectionObserver(([entry]) => {
-    intersects = entry?.isIntersecting === true && (!tracksPaint || (entry as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true)
-    emit()
-  }, { trackVisibility: tracksPaint, delay: 100 } as VisibilityOptions) : null
-  if (observer) observer.observe(root)
-  else intersects = true
-  // Without paint visibility, require focus in the extension. A hidden host frame may still have an intersecting box.
-  if (!tracksPaint) {
-    win.addEventListener("focus", emit)
-    win.addEventListener("blur", emit)
-    emit()
+  if (typeof win.IntersectionObserver === "function") {
+    // Paint visibility can be false for a visible frame; focus also does not establish visibility.
+    // An opacity-hidden host frame can still intersect and continue polling.
+    const observer = new win.IntersectionObserver((entries) => {
+      const latest = entries.filter((entry) => entry.target === root).at(-1)
+      if (latest) change(latest.isIntersecting)
+    })
+    observer.observe(root)
+    return () => observer.disconnect()
   }
+
+  // Fallback geometry is local to this frame; it cannot detect host-side opacity or clipping.
+  const refresh = () => {
+    const rect = root.getBoundingClientRect()
+    change(root.isConnected && win.innerWidth > 0 && win.innerHeight > 0 && rect.width > 0 && rect.height > 0 &&
+      rect.right > 0 && rect.bottom > 0 && rect.left < win.innerWidth && rect.top < win.innerHeight)
+  }
+  win.addEventListener("resize", refresh)
+  win.addEventListener("scroll", refresh, true)
+  win.document.addEventListener("visibilitychange", refresh)
+  const mutations = typeof win.MutationObserver === "function" ? new win.MutationObserver(refresh) : null
+  mutations?.observe(win.document.documentElement, { attributes: true, childList: true, subtree: true })
+  refresh()
   return () => {
-    observer?.disconnect()
-    win.removeEventListener("focus", emit)
-    win.removeEventListener("blur", emit)
+    mutations?.disconnect()
+    win.removeEventListener("resize", refresh)
+    win.removeEventListener("scroll", refresh, true)
+    win.document.removeEventListener("visibilitychange", refresh)
   }
 }

@@ -195,6 +195,27 @@
       .jev-notice { padding-inline-start: 9px; border-inline-start: 2px solid var(--oc-border, gray); }
       .jev-notice[data-tone="warning"] { border-inline-start-color: var(--oc-warning, orange); color: var(--oc-warning-text, inherit); }
 
+      .jev-settings-form { display: grid; gap: 8px; margin-top: 4px; }
+      .jev-settings-row {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 2px 8px;
+        border-top: 1px solid var(--oc-border, rgba(127,127,127,.25)); padding-block-start: 8px;
+      }
+      .jev-settings-row .meta { grid-column: 1 / -1; }
+      .jev-settings select, .jev-settings button {
+        font: inherit; border: 1px solid var(--oc-border, gray); border-radius: calc(var(--oc-radius, 9px) - 3px);
+        padding: 4px 8px; min-height: 28px;
+      }
+      .jev-settings select { min-width: 0; max-width: 100%; background: var(--oc-bg, Field); color: var(--oc-fg, FieldText); }
+      .jev-settings button { background: var(--oc-primary, ButtonFace); color: var(--oc-primary-fg, ButtonText); font-weight: 600; }
+      .jev-settings button:disabled { background: var(--oc-muted-surface, ButtonFace); color: var(--oc-muted, GrayText); }
+      .jev-settings :is(select, button):focus-visible { outline: 2px solid var(--oc-focus, currentColor); outline-offset: 2px; }
+      .jev-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+      .jev-settings-status { flex: 1 1 170px; }
+      @media (max-width: 300px) {
+        .jev-settings-row { grid-template-columns: minmax(0, 1fr); }
+        .jev-settings-row select { justify-self: start; }
+      }
+
       @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>
   </head>
